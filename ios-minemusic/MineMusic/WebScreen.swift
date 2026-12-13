@@ -41,6 +41,12 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         copy: (t) => post('copy', [String(t || '')]),
         quit: () => { },
       };
+      // 아이폰은 확인 창(confirm·alert)이 떠 있는 동안 웹 오디오를 '중단'으로 바꾸고 다시 켜지 않음
+      // → 재생은 되는데 소리만 안 남. 창이 닫히면 바로, 그리고 재생 중인데 멈춰 있으면 1초 안에 다시 켬
+      const wake = () => { try { if (typeof actx !== 'undefined' && actx && actx.state !== 'running' && typeof A !== 'undefined' && A.some(a => !a.paused)) actx.resume(); } catch (e) { } };
+      ['confirm', 'alert', 'prompt'].forEach(k => { const f = window[k]; window[k] = function () { try { return f.apply(window, arguments); } finally { setTimeout(wake, 0); setTimeout(wake, 400); } }; });
+      setInterval(wake, 1000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
     })();
     """
 
