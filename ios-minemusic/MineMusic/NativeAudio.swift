@@ -1,6 +1,8 @@
 import Foundation
 import AVFoundation
 import WebKit
+import MediaPlayer
+import UIKit
 
 // 아이폰 오디오 엔진으로 재생 (MineMusic iOS).
 // 화면(웹)은 오디오 요소 2개(A[0]·A[1]) 대신 같은 모양의 대리 객체(MMNative)를 조작하고, 여기서 실제 소리를 냄.
@@ -13,34 +15,23 @@ let nativeAudioJS = """
 (function () {
   const post = (o) => { try { webkit.messageHandlers.nm.postMessage(o); } catch (e) { } };
   const voices = [], pend = {}; let seq = 0;
-  // 웹 화면이 백그라운드에서도 깨어 있게(다음 곡으로 넘어가게) 소리 없는 소리를 같이 틈. 잠금 화면 정보·버튼은 웹의 미디어 세션이 함
-  let keep = null, keepOff = 0;
-  // 소리 없는 WAV (8kHz 8비트, 1초 8KB). 길이를 지금 곡과 같게 해서 잠금 화면 진행 막대가 곡 위치와 맞게
-  const silent = (sec) => {
-    const rate = 8000, n = rate * sec, b = new Uint8Array(44 + n), dv = new DataView(b.buffer);
-    const w = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
-    w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
-    dv.setUint32(24, rate, true); dv.setUint32(28, rate, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
-    b.fill(128, 44);
-    return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
-  };
-  let lead = null, keepDur = 0, keepUrl = '';
-  const keepSync = () => {
-    const on = voices.some(v => v && !v.paused);
-    clearTimeout(keepOff);
-    if (on) {
-      const v = lead && !lead.paused ? lead : voices.find(x => x && !x.paused);
-      const want = v && isFinite(v.duration) && v.duration > 0 ? Math.ceil(v.duration) + 1 : 2;
-      if (!keep) { keep = new Audio(); keep.loop = true; }
-      if (want !== keepDur) {
-        if (keepUrl) URL.revokeObjectURL(keepUrl);
-        keepUrl = silent(Math.min(want, 1800)); keepDur = want; keep.src = keepUrl;
+  // 잠금 화면·제어 센터는 앱(아이폰)이 맡음: 화면의 미디어 세션 설정을 앱으로 넘김 (웹뷰 쪽 세션은 쓰지 않음 → 10초 버튼·소리 충돌 없음)
+  const H = {}; let meta = null;
+  try {
+    const ms = navigator.mediaSession;
+    ms.setActionHandler = (a, h) => { H[a] = h || null; };
+    ms.setPositionState = () => { };
+    Object.defineProperty(ms, 'playbackState', { configurable: true, get() { return voices.some(v => v && !v.paused) ? 'playing' : 'paused'; }, set() { } });
+    Object.defineProperty(ms, 'metadata', {
+      configurable: true, get() { return meta; },
+      set(m) {
+        meta = m || null;
+        let art = '';
+        try { const l = m && m.artwork ? Array.from(m.artwork) : []; if (l.length) art = new URL(l[l.length - 1].src, location.href).href; } catch (e) { }
+        post({ op: 'meta', title: m ? String(m.title || '') : '', artist: m ? String(m.artist || '') : '', album: m ? String(m.album || '') : '', art: art });
       }
-      if (v && isFinite(v.duration) && Math.abs(keep.currentTime - v.currentTime) > 1) { try { keep.currentTime = v.currentTime; } catch (e) { } }
-      if (keep.paused) keep.play().catch(() => { });
-    } else if (keep && !keep.paused) keepOff = setTimeout(() => { if (!voices.some(v => v && !v.paused)) keep.pause(); }, 3000); // 곡 넘김(멈춤→재생) 사이에 끊지 않게
-    try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) { }
-  };
+    });
+  } catch (e) { }
   class NA extends EventTarget {
     constructor(i) {
       super(); const self = this;
@@ -56,25 +47,23 @@ let nativeAudioJS = """
     getAttribute(k) { return k === 'src' ? this._src : null; }
     removeAttribute(k) { if (k === 'src') this._load(''); }
     _load(u) {
-      const was = !this.paused;
       Object.assign(this, { _src: u, paused: true, ended: false, _t: 0, _at: 0, duration: NaN, readyState: 0, error: null, _buf: 0, networkState: u ? 2 : 0 });
       post({ op: 'src', i: this.i, url: u });
       this._fire(u ? 'loadstart' : 'emptied');
-      if (was) keepSync();
     }
     load() { if (!this._src) post({ op: 'src', i: this.i, url: '' }); }
     play() {
       if (!this._src) return Promise.reject(new DOMException('no source', 'NotSupportedError'));
-      if (this.paused) { this.paused = false; this.ended = false; this._at = performance.now(); lead = this; post({ op: 'play', i: this.i }); this._fire('play'); keepSync(); }
+      if (this.paused) { this.paused = false; this.ended = false; this._at = performance.now(); post({ op: 'play', i: this.i }); this._fire('play'); }
       return Promise.resolve();
     }
-    pause() { if (!this.paused) { this._t = this.currentTime; this.paused = true; post({ op: 'pause', i: this.i }); this._fire('pause'); keepSync(); } }
+    pause() { if (!this.paused) { this._t = this.currentTime; this.paused = true; post({ op: 'pause', i: this.i }); this._fire('pause'); } }
     get currentTime() {
       if (this.paused || this.readyState < 3) return this._t;
       const t = this._t + (performance.now() - this._at) / 1000;
       return isFinite(this.duration) ? Math.min(t, this.duration) : t;
     }
-    set currentTime(v) { v = Math.max(0, +v || 0); this._t = v; this._at = performance.now(); post({ op: 'seek', i: this.i, t: v }); this._fire('seeking'); if (!this.paused) keepSync(); }
+    set currentTime(v) { v = Math.max(0, +v || 0); this._t = v; this._at = performance.now(); post({ op: 'seek', i: this.i, t: v }); this._fire('seeking'); }
     get volume() { return this._vol; }
     set volume(v) { this._vol = Math.max(0, Math.min(1, +v || 0)); post({ op: 'vol', i: this.i, v: this.muted ? 0 : this._vol }); this._fire('volumechange'); }
     canPlayType() { return 'maybe'; }
@@ -87,18 +76,20 @@ let nativeAudioJS = """
     eq(g) { post({ op: 'eq', g: g.map(Number) }); },
     measure(id) { return new Promise(res => { const k = ++seq; pend[k] = res; post({ op: 'measure', id: String(id), k: k }); setTimeout(() => { if (pend[k]) { delete pend[k]; res(null); } }, 90000); }); },
     _measured(k, L) { const r = pend[k]; if (r) { delete pend[k]; r(L); } },
+    _cmd(a, d) { const h = H[a]; if (typeof h === 'function') { try { h(Object.assign({ action: a }, d || {})); } catch (e) { } return true; } return false; },
     _ev(i, t, d) {
       const a = voices[i]; if (!a) return; d = d || {};
       if ('dur' in d) a.duration = d.dur;
       if (d.live) a.duration = Infinity;
       if ('t' in d) { a._t = d.t; a._at = performance.now(); }
       if ('buf' in d) a._buf = d.buf;
-      if (t === 'loadedmetadata') { setTimeout(keepSync, 0); a.readyState = 1; a._fire('durationchange'); a._fire('loadedmetadata'); a.readyState = 4; a._fire('canplay'); a._fire('canplaythrough'); a._fire('progress'); return; }
-      if (t === 'playing') { a.readyState = 4; a._at = performance.now(); keepSync(); }
-      if (t === 'ended') { a.paused = true; a.ended = true; if (isFinite(a.duration)) a._t = a.duration; keepSync(); }
-      if (t === 'error') { a.error = { code: d.code || 4, message: d.msg || '' }; a.networkState = 3; a.paused = true; keepSync(); }
+      if (t === 'loadedmetadata') { a.readyState = 1; a._fire('durationchange'); a._fire('loadedmetadata'); a.readyState = 4; a._fire('canplay'); a._fire('canplaythrough'); a._fire('progress'); return; }
+      if (t === 'resume') { if (!a.paused) return; a.paused = false; a.ended = false; a._fire('play'); t = 'playing'; } // 잠금 화면에서 앱이 바로 다시 재생
+      if (t === 'playing') { a.readyState = 4; a._at = performance.now(); }
+      if (t === 'ended') { a.paused = true; a.ended = true; if (isFinite(a.duration)) a._t = a.duration; }
+      if (t === 'error') { a.error = { code: d.code || 4, message: d.msg || '' }; a.networkState = 3; a.paused = true; }
       if (t === 'waiting') a.readyState = 2;
-      if (t === 'pause') { if (a.paused) return; a._t = a.currentTime; a.paused = true; keepSync(); }
+      if (t === 'pause') { if (a.paused) return; a.paused = true; }
       a._fire(t);
     },
   };
@@ -115,6 +106,12 @@ final class NativeAudio: NSObject {
         componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
     private(set) var voices: [Voice] = []
     let session = URLSession(configuration: .ephemeral)
+    var lead = 0                     // 화면이 마지막으로 재생한 목소리 (잠금 화면이 보여 줄 곡)
+    var meta: [String: String] = [:]
+    var artURL = ""
+    var artwork: MPMediaItemArtwork?
+    var lastActive = Date()
+    var pinger: Timer?
 
     override init() {
         super.init()
@@ -131,12 +128,99 @@ final class NativeAudio: NSObject {
         for i in 0..<2 { voices.append(Voice(i: i, owner: self)) }
         NotificationCenter.default.addObserver(self, selector: #selector(cfgChange), name: .AVAudioEngineConfigurationChange, object: engine)
         NotificationCenter.default.addObserver(self, selector: #selector(interrupt(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        setupRemote()
+        pinger = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+    }
+
+    // 1초마다: 재생 중(과 멈춘 뒤 잠시)에는 웹 화면을 깨워 둠 (백그라운드에서 다음 곡으로 넘기는 건 화면이 함).
+    // 오래 멈춰 있으면 엔진을 쉬게 함 (배터리). 잠금 화면에서 다시 누르면 앱이 깨어나 이어서 재생.
+    private func tick() {
+        let busy = voices.contains { $0.playing || $0.wantPlay }
+        if busy { lastActive = Date() }
+        let idle = Date().timeIntervalSince(lastActive)
+        if idle < 90 { web?.evaluateJavaScript("0") { _, _ in } }
+        if !busy && idle > 120 && engine.isRunning { engine.pause() }
+        if busy && Int(Date().timeIntervalSince1970) % 5 == 0 { updateNowPlaying() } // 위치 보정
+    }
+
+    // ---- 잠금 화면·제어 센터 (이전/다음 곡, 진행 막대) ----
+    private func setupRemote() {
+        let rc = MPRemoteCommandCenter.shared()
+        [rc.skipForwardCommand, rc.skipBackwardCommand, rc.seekForwardCommand, rc.seekBackwardCommand].forEach { $0.isEnabled = false }
+        rc.playCommand.addTarget { [weak self] _ in self?.remotePlay(); return .success }
+        rc.pauseCommand.addTarget { [weak self] _ in self?.remotePause(); return .success }
+        rc.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self else { return .success }
+            if self.voices[self.lead].playing || self.voices[self.lead].wantPlay { self.remotePause() } else { self.remotePlay() }
+            return .success
+        }
+        rc.nextTrackCommand.addTarget { [weak self] _ in self?.cmd("nexttrack"); return .success }
+        rc.previousTrackCommand.addTarget { [weak self] _ in self?.cmd("previoustrack"); return .success }
+        rc.changePlaybackPositionCommand.addTarget { [weak self] e in
+            guard let self, let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            self.cmd("seekto", ["seekTime": e.positionTime])
+            return .success
+        }
+        [rc.playCommand, rc.pauseCommand, rc.togglePlayPauseCommand, rc.nextTrackCommand, rc.previousTrackCommand, rc.changePlaybackPositionCommand].forEach { $0.isEnabled = true }
+    }
+
+    private func cmd(_ a: String, _ d: [String: Any] = [:]) {
+        lastActive = Date()
+        let j = (try? JSONSerialization.data(withJSONObject: d)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        web?.evaluateJavaScript("window.MMNative && MMNative._cmd('\(a)', \(j))") { _, _ in }
+    }
+
+    // 재생·멈춤은 앱이 바로 (화면이 잠들어 있어도 됨) → 화면에는 알림
+    private func remotePlay() {
+        lastActive = Date()
+        let v = voices[lead]
+        guard !v.playing, v.file != nil || v.av != nil else { return cmd("play") }
+        ensureRunning()
+        emit(lead, "resume", ["t": v.pausedAt])
+        v.play()
+        updateNowPlaying()
+    }
+
+    private func remotePause() {
+        lastActive = Date()
+        for v in voices where v.playing || v.wantPlay { v.pause(); emit(v.i, "pause", ["t": v.pausedAt]) }
+        updateNowPlaying()
+    }
+
+    func updateNowPlaying() {
+        let v = voices[lead]
+        var info: [String: Any] = [MPMediaItemPropertyTitle: meta["title"] ?? "", MPMediaItemPropertyArtist: meta["artist"] ?? "", MPMediaItemPropertyAlbumTitle: meta["album"] ?? ""]
+        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        if v.av != nil { info[MPNowPlayingInfoPropertyIsLiveStream] = true }
+        else if v.duration.isFinite && v.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = v.duration }
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = v.position
+        info[MPNowPlayingInfoPropertyPlaybackRate] = v.playing ? 1.0 : 0.0
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func setMeta(_ d: [String: Any]) {
+        meta = ["title": d["title"] as? String ?? "", "artist": d["artist"] as? String ?? "", "album": d["album"] as? String ?? ""]
+        let art = d["art"] as? String ?? ""
+        if art != artURL {
+            artURL = art; artwork = nil
+            if let u = URL(string: art), !art.isEmpty {
+                session.dataTask(with: u) { [weak self] data, _, _ in
+                    guard let self, let data, let img = UIImage(data: data) else { return }
+                    DispatchQueue.main.async {
+                        guard self.artURL == art else { return }
+                        self.artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+                        self.updateNowPlaying()
+                    }
+                }.resume()
+            }
+        }
+        updateNowPlaying()
     }
 
     func ensureRunning() {
         if engine.isRunning { return }
         let ses = AVAudioSession.sharedInstance()
-        if !ses.categoryOptions.contains(.mixWithOthers) { try? ses.setCategory(.playback, mode: .default, options: [.mixWithOthers]) }
+        if ses.category != .playback || !ses.categoryOptions.isEmpty { try? ses.setCategory(.playback, mode: .default, options: []) }
         try? ses.setActive(true)
         engine.prepare()
         try? engine.start()
@@ -160,7 +244,11 @@ final class NativeAudio: NSObject {
 
     func emit(_ i: Int, _ ev: String, _ d: [String: Any] = [:]) {
         let j = (try? JSONSerialization.data(withJSONObject: d)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        DispatchQueue.main.async { self.web?.evaluateJavaScript("window.MMNative && MMNative._ev(\(i), '\(ev)', \(j))", completionHandler: nil) }
+        DispatchQueue.main.async {
+            self.web?.evaluateJavaScript("window.MMNative && MMNative._ev(\(i), '\(ev)', \(j))") { _, _ in }
+            if ev == "ended" || ev == "pause" { self.lastActive = Date() }
+            if i == self.lead && ["playing", "pause", "ended", "seeked", "loadedmetadata", "error"].contains(ev) { self.updateNowPlaying() }
+        }
     }
 
     func handle(_ d: [String: Any]) {
@@ -169,7 +257,8 @@ final class NativeAudio: NSObject {
         let v = (0..<voices.count).contains(i) ? voices[i] : nil
         switch op {
         case "src": v?.setSource(d["url"] as? String ?? "")
-        case "play": v?.play()
+        case "play": lead = i; lastActive = Date(); v?.play()
+        case "meta": setMeta(d)
         case "pause": v?.pause()
         case "seek": v?.seek((d["t"] as? Double) ?? 0)
         case "vol": v?.setVolume(Float((d["v"] as? Double) ?? 1))

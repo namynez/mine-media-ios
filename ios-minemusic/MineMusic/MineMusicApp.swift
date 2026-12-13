@@ -21,7 +21,7 @@ struct MineMusicApp: App {
 
     init() {
         // 무음 스위치를 켜도 소리가 나고, 다른 앱으로 가도 소리가 이어지게 (Info.plist 의 UIBackgroundModes: audio)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers]) // 웹 화면(잠금 화면 담당)의 소리와 서로 끊지 않게
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         Engine.start()
     }
