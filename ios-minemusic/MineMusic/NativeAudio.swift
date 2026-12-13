@@ -176,6 +176,7 @@ final class NativeAudio: NSObject {
 
     private func cmd(_ a: String, _ d: [String: Any] = [:]) {
         lastActive = Date()
+        Engine.heal()
         let j = (try? JSONSerialization.data(withJSONObject: d)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         web?.evaluateJavaScript("window.MMNative && MMNative._cmd('\(a)', \(j))") { _, _ in }
     }
@@ -183,6 +184,7 @@ final class NativeAudio: NSObject {
     // 재생·멈춤은 앱이 바로 (화면이 잠들어 있어도 됨) → 화면에는 알림
     private func remotePlay() {
         lastActive = Date(); lastPause = .distantPast
+        Engine.heal()
         let v = voices[lead]
         guard !v.playing, v.file != nil || v.av != nil else { return cmd("play") }
         ensureRunning()
@@ -378,7 +380,9 @@ final class Voice {
         return min(duration.isNaN ? .greatestFiniteMagnitude : duration, segStart + Double(pt.sampleTime) / pt.sampleRate)
     }
 
-    func setSource(_ u: String) {
+    var retried = false
+    func setSource(_ u: String, retry: Bool = false) {
+        if !retry { retried = false }
         gen += 1
         task?.cancel(); task = nil
         player.stop()
@@ -394,6 +398,11 @@ final class Voice {
             guard let self else { return }
             DispatchQueue.main.async {
                 guard g == self.gen else { return }
+                if resp == nil && !self.retried {
+                    self.retried = true
+                    let want = self.wantPlay
+                    return Engine.heal { _ in guard g == self.gen else { return }; self.setSource(u, retry: true); if want { self.wantPlay = true } }
+                }
                 guard let loc, (resp as? HTTPURLResponse).map({ $0.statusCode == 200 || $0.statusCode == 206 }) == true else {
                     return self.owner.emit(self.i, "error", ["code": 2, "msg": err?.localizedDescription ?? "받기 실패"])
                 }

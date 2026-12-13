@@ -49,6 +49,19 @@ enum Engine {
         dir.path.withCString { d in docs.path.withCString { s in MineMusicStart(UnsafeMutablePointer(mutating: d), UnsafeMutablePointer(mutating: s)) } }
     }
 
+    /// 오래 잠든 뒤 깨어나면 시스템이 엔진의 소켓을 회수해 응답이 없을 수 있음 → 확인하고 다시 열기. 다시 열었으면 healed(true)
+    static func heal(_ healed: @escaping (Bool) -> Void = { _ in }) {
+        var req = URLRequest(url: base, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1.5)
+        req.httpMethod = "HEAD"
+        URLSession.shared.dataTask(with: req) { _, resp, _ in
+            if resp is HTTPURLResponse { return DispatchQueue.main.async { healed(false) } }
+            DispatchQueue.main.async {
+                MineMusicRelisten()
+                waitReady { ok in healed(ok) }
+            }
+        }.resume()
+    }
+
     /// 엔진이 화면을 줄 수 있을 때까지 기다림 (최대 약 20초)
     static func waitReady(tries: Int = 80, _ done: @escaping (Bool) -> Void) {
         var req = URLRequest(url: base, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)

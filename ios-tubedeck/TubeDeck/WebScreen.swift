@@ -80,6 +80,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.allowsBackForwardNavigationGestures = false // 웹 화면이 직접 좌우 밀기로 앞뒤 이동 (두 번 가지 않게)
         web.navigationDelegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(appFront), name: UIApplication.willEnterForegroundNotification, object: nil)
         web.uiDelegate = self
         if #available(iOS 16.4, *) { web.isInspectable = true } // 맥 없이도 문제 볼 때를 위해 (사파리 웹 속성)
         web.loadHTMLString(Self.waitHTML("TubeDeck 준비 중…"), baseURL: nil)
@@ -88,6 +89,11 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             if ok { self.web.evaluateJavaScript("location.replace(\(Engine.base.absoluteString.debugDescription))", completionHandler: nil) } // '준비 중' 화면을 기록에 남기지 않음
             else { self.web.loadHTMLString(Self.waitHTML("엔진을 시작하지 못했어요. 앱을 완전히 닫았다가 다시 열어 주세요."), baseURL: nil) }
         }
+    }
+
+    // 앱으로 돌아왔을 때 엔진이 응답하지 않으면 다시 열고 화면을 새로 불러옴
+    @objc private func appFront() {
+        Engine.heal { [weak self] healed in if healed { self?.web.reload() } }
     }
 
     static func waitHTML(_ msg: String) -> String {

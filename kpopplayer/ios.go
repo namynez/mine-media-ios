@@ -28,3 +28,6 @@ func MineMusicStart(dataDir, storageDir *C.char) {
 
 //export MineMusicPort
 func MineMusicPort() C.int { return C.int(appPort) }
+
+//export MineMusicRelisten
+func MineMusicRelisten() { relistenNow() }

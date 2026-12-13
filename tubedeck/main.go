@@ -23,7 +23,7 @@ import (
 var webFS embed.FS
 
 // 버전 (안드로이드 앱의 엔진은 빌드할 때 앱 버전으로 바꿔 넣음: -ldflags "-X main.appVersion=...")
-var appVersion = "2.1.10"
+var appVersion = "2.1.11"
 
 const (
 	appPort = 37861
@@ -376,7 +376,7 @@ func main() {
 		go openUIOnce(url + openHash)
 	}
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	srv.Serve(ln)
+	serveLoop(srv, ln)
 }
 
 func runningVersion(url string) string {

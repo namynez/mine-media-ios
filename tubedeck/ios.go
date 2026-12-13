@@ -25,3 +25,6 @@ func TubeDeckStart(dataDir *C.char) {
 
 //export TubeDeckPort
 func TubeDeckPort() C.int { return C.int(appPort) }
+
+//export TubeDeckRelisten
+func TubeDeckRelisten() { relistenNow() }

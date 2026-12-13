@@ -355,7 +355,7 @@ func main() {
 	}
 	startMiniWatcher()
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	srv.Serve(ln)
+	serveLoop(srv, ln)
 }
 
 func runningVersion(url string) string {
