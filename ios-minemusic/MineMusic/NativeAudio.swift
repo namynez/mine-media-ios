@@ -14,7 +14,7 @@ let nativeAudioJS = """
   const post = (o) => { try { webkit.messageHandlers.nm.postMessage(o); } catch (e) { } };
   const voices = [], pend = {}; let seq = 0;
   // 웹 화면이 백그라운드에서도 깨어 있게(다음 곡으로 넘어가게) 소리 없는 소리를 같이 틈. 잠금 화면 정보·버튼은 웹의 미디어 세션이 함
-  let keep = null, keepOurs = false;
+  let keep = null, keepOff = 0;
   const silent = () => {
     const rate = 8000, n = rate * 2, b = new Uint8Array(44 + n), dv = new DataView(b.buffer);
     const w = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
@@ -25,14 +25,11 @@ let nativeAudioJS = """
   };
   const keepSync = () => {
     const on = voices.some(v => v && !v.paused);
+    clearTimeout(keepOff);
     if (on) {
-      if (!keep) {
-        keep = new Audio(silent()); keep.loop = true;
-        // 전화·다른 앱 등으로 아이폰이 멈추면 화면의 재생도 멈춤
-        keep.addEventListener('pause', () => { if (!keepOurs && voices.some(v => v && !v.paused)) { try { window.mmCmd ? mmCmd('pause') : voices.forEach(v => v && v.pause()); } catch (e) { } } });
-      }
+      if (!keep) { keep = new Audio(silent()); keep.loop = true; }
       if (keep.paused) keep.play().catch(() => { });
-    } else if (keep && !keep.paused) { keepOurs = true; keep.pause(); setTimeout(() => keepOurs = false, 0); }
+    } else if (keep && !keep.paused) keepOff = setTimeout(() => { if (!voices.some(v => v && !v.paused)) keep.pause(); }, 3000); // 곡 넘김(멈춤→재생) 사이에 끊지 않게
     try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) { }
   };
   class NA extends EventTarget {
@@ -92,6 +89,7 @@ let nativeAudioJS = """
       if (t === 'ended') { a.paused = true; a.ended = true; if (isFinite(a.duration)) a._t = a.duration; keepSync(); }
       if (t === 'error') { a.error = { code: d.code || 4, message: d.msg || '' }; a.networkState = 3; a.paused = true; keepSync(); }
       if (t === 'waiting') a.readyState = 2;
+      if (t === 'pause') { if (a.paused) return; a._t = a.currentTime; a.paused = true; keepSync(); }
       a._fire(t);
     },
   };
@@ -128,7 +126,9 @@ final class NativeAudio: NSObject {
 
     func ensureRunning() {
         if engine.isRunning { return }
-        try? AVAudioSession.sharedInstance().setActive(true)
+        let ses = AVAudioSession.sharedInstance()
+        if !ses.categoryOptions.contains(.mixWithOthers) { try? ses.setCategory(.playback, mode: .default, options: [.mixWithOthers]) }
+        try? ses.setActive(true)
         engine.prepare()
         try? engine.start()
     }
@@ -140,9 +140,13 @@ final class NativeAudio: NSObject {
         }
     }
 
-    @objc private func interrupt(_ n: Notification) {
+    @objc private func interrupt(_ n: Notification) { // 전화 등: 멈춘 걸 화면에도 알림
         guard let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: t) else { return }
-        if type == .ended { DispatchQueue.main.async { self.ensureRunning() } }
+        DispatchQueue.main.async {
+            if type == .began {
+                for v in self.voices where v.playing { v.pause(); self.emit(v.i, "pause", ["t": v.pausedAt]) }
+            } else { self.ensureRunning() }
+        }
     }
 
     func emit(_ i: Int, _ ev: String, _ d: [String: Any] = [:]) {
@@ -173,14 +177,30 @@ final class NativeAudio: NSObject {
     // ---- 음량 재기: 화면의 measure 와 같은 방식 (0.4초 묶음 RMS, 4칸 건너뛰기, -60dB 게이트 후 평균-10dB 게이트) ----
     private func measure(id: String, k: Int) {
         let reply: (String) -> Void = { s in DispatchQueue.main.async { self.web?.evaluateJavaScript("window.MMNative && MMNative._measured(\(k), \(s))", completionHandler: nil) } }
+        // 지금 재생용으로 받는(받은) 곡이면 그 파일로 잼 (두 번 받지 않게)
+        if let v = voices.first(where: { $0.url.contains("id=\(id)") }) {
+            var tries = 0
+            func wait() {
+                if let f = v.tmp, v.url.contains("id=\(id)") { return self.measureFile(f, keep: true, reply) }
+                tries += 1
+                if tries > 240 || !v.url.contains("id=\(id)") { return reply("null") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: wait)
+            }
+            return wait()
+        }
         guard let u = URL(string: Engine.base.absoluteString + "stream?id=" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id)) else { return reply("null") }
         session.downloadTask(with: u) { tmp, resp, _ in
             guard let tmp, (resp as? HTTPURLResponse)?.statusCode == 200 else { return reply("null") }
             let f = FileManager.default.temporaryDirectory.appendingPathComponent("mm-measure-\(k).m4a")
             try? FileManager.default.removeItem(at: f)
             guard (try? FileManager.default.moveItem(at: tmp, to: f)) != nil else { return reply("null") }
+            self.measureFile(f, keep: false, reply)
+        }.resume()
+    }
+
+    private func measureFile(_ f: URL, keep: Bool, _ reply: @escaping (String) -> Void) {
             DispatchQueue.global(qos: .utility).async {
-                defer { try? FileManager.default.removeItem(at: f) }
+                defer { if !keep { try? FileManager.default.removeItem(at: f) } }
                 guard let file = try? AVAudioFile(forReading: f) else { return reply("null") }
                 let fmt = file.processingFormat, ch = Int(fmt.channelCount)
                 let block = AVAudioFrameCount(fmt.sampleRate * 0.4)
@@ -203,7 +223,6 @@ final class NativeAudio: NSObject {
                 let L = db(g2.reduce(0, +) / Double(max(1, g2.count)))
                 reply(String(format: "%.2f", L))
             }
-        }.resume()
     }
 }
 
