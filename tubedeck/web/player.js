@@ -834,6 +834,8 @@ class Player {
   }
   hideErr() { const e = this.$('.err'); e.classList.remove('on', 'members'); }
   toggleFS() {
+    // 아이폰: 앱이 가로로 돌려 꽉 채움 (시스템 영상 전체 화면은 TubeDeck 버튼이 안 보여서 쓰지 않음)
+    if (window.TDiOS) return IosFS.toggle(this.el, (fs) => { this.el.classList.toggle('fs', fs); this.setIcon('.b-fs', fs ? 'fullscreenExit' : 'fullscreen'); if (fs) this.ui(); });
     if (document.fullscreenElement) document.exitFullscreen();
     else this.el.requestFullscreen().catch(() => { });
   }

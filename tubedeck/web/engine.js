@@ -281,7 +281,7 @@ const Engine = (() => {
     constructor(video, url, onFail, opt = {}) { this.video = video; this.url = url; this.onFail = onFail; this.opt = opt; this.isHls = true; }
     async start() {
       // 아이폰(MediaSource 없음): hls.js 대신 아이폰 자체 HLS 재생기. 아이패드·PC·안드로이드는 그대로 hls.js
-      if (window.TDiOS && !window.MediaSource && this.video.canPlayType('application/vnd.apple.mpegurl') && !(typeof S !== 'undefined' && S.iosPlayer === 'web')) return this.startNative();
+      if (window.TDiOS && !window.MediaSource && this.video.canPlayType('application/vnd.apple.mpegurl') && typeof S !== 'undefined' && S.iosPlayer === 'native') return this.startNative(); // 기본은 웹 재생기(hls.js)
       await loadHls();
       const live = !!this.opt.live;
       const quick = !!this.opt.quick && !live; // 미리보기: 낮은 화질로 바로 시작, 조금만 받아 둠

@@ -3,8 +3,22 @@ import AVFoundation
 
 // TubeDeck for iOS · © octopusy
 // 엔진(PC·안드로이드판과 같은 Go 코드, libtubedeck.a)을 앱 안에서 돌리고, 그 화면(127.0.0.1)을 WKWebView 로 보여 줌.
+/// 앱 전체보기 (일반 재생·멀티뷰): 가로로 돌리고 상태 표시줄·홈 막대를 숨김
+final class FullState: ObservableObject {
+    static let shared = FullState()
+    @Published var full = false
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static var mask: UIInterfaceOrientationMask = .allButUpsideDown
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { AppDelegate.mask }
+}
+
 @main
 struct TubeDeckApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @StateObject private var fs = FullState.shared
+
     init() {
         // 무음 스위치를 켜도 소리가 나고, 다른 앱으로 가도 소리가 이어지게 (Info.plist 의 UIBackgroundModes: audio)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
@@ -15,7 +29,10 @@ struct TubeDeckApp: App {
     var body: some Scene {
         WindowGroup {
             WebScreen()
+                .ignoresSafeArea(edges: fs.full ? .all : [])
                 .background(Color.black.ignoresSafeArea())
+                .statusBarHidden(fs.full)
+                .persistentSystemOverlays(fs.full ? .hidden : .automatic)
                 .preferredColorScheme(.dark)
         }
     }

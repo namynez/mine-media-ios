@@ -157,6 +157,18 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         if let t = top { t.present(a, animated: true) } else { completionHandler(nil) }
     }
 
+    /// 앱 전체보기: 아이폰은 가로로 돌림(아이패드는 그대로), 상태 표시줄·홈 막대 숨김
+    func setFull(_ on: Bool) {
+        FullState.shared.full = on
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        AppDelegate.mask = on && phone ? .landscape : .allButUpsideDown
+        guard let scene = web.window?.windowScene ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        if phone {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscapeRight : .portrait)) { _ in }
+        }
+    }
+
     // 아이폰을 흔들면: 엔진 기록(최근 기록 + 기록 파일)을 파일로 만들어 공유 (문제 확인용)
     private func askShareLog() {
         guard let t = top, !(t is UIActivityViewController), !(t is UIAlertController) else { return }
@@ -197,6 +209,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         switch m {
         case "playing":
             UIApplication.shared.isIdleTimerDisabled = (a.first as? Bool) ?? false // 재생 중에는 화면이 꺼지지 않게
+        case "full":
+            setFull((a.first as? Bool) ?? false)
         case "scanQr":
             scanXferQr()
         case "copy":
