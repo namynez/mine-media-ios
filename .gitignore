@@ -10,3 +10,8 @@ ios-minemusic/Payload/
 ios-minemusic/*.ipa
 ios-minemusic/*.xcodeproj/
 ios-minemusic/MineMusic/Info.plist
+ios-mineremote/out/
+ios-mineremote/Payload/
+ios-mineremote/*.ipa
+ios-mineremote/*.xcodeproj/
+ios-mineremote/MineRemote/Info.plist
