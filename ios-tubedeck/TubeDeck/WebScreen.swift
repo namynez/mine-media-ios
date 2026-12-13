@@ -25,7 +25,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     private static let bridgeJS = """
     (function () {
       if (window.TDAndroid) return;
-      window.TDiOS = true; // 웹 화면: 아이폰 전용 처리 (자체 재생기, 미리보기 끔)
+      window.TDiOS = true; // 웹 화면: 아이폰 전용 처리 (자체 재생기, 터치 버튼 줄 등)
+      document.documentElement.classList.add('tdios');
       const post = (m, a) => { try { webkit.messageHandlers.td.postMessage({ m: m, a: a || [] }); } catch (e) { } };
       const curVideo = () => {
         const vs = [...document.querySelectorAll('video')];

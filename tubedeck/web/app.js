@@ -222,6 +222,11 @@ function bindCard(el, it) {
       // 아이폰: 카드를 한 번 누르면 나오는 [바로 보기]·[미리보기]·[멀티뷰]
       const ib = window.TDiOS && a.closest('.iosBar');
       if (ib) {
+        if (act === 'snd') { // 미리보기 소리 (버튼 줄은 그대로)
+          Preview.muted = !(Preview.muted !== false);
+          a.innerHTML = ic(Preview.muted ? 'volOff' : 'volHigh', 'sm');
+          return;
+        }
         ib.remove();
         if (act === 'go') { Preview.stop(); openVideo(it); }
         else if (act === 'pv') Promise.resolve(Preview.start(el, it)).catch(() => { }).then(() => { if (!Preview.v || Preview.el !== el) toast('미리보기를 할 수 없어요'); });
@@ -245,8 +250,11 @@ function bindCard(el, it) {
       const had = el.querySelector('.iosBar');
       document.querySelectorAll('.iosBar').forEach(b => b.remove());
       if (had) return; // 버튼 밖을 다시 누르면 닫기
-      const pv = Preview.can(el, it) ? `<button data-a="pv">${ic('tv', 'sm')}<span>미리보기</span></button>` : '';
-      el.querySelector('.thumb').appendChild(h(`<div class="iosBar"><button data-a="go">${ic('play', 'sm')}<span>바로 보기</span></button>${pv}<button data-a="deck">${ic('deck', 'sm')}<span>멀티뷰</span></button></div>`));
+      const can = Preview.can(el, it);
+      const pv = can ? `<button data-a="pv">${ic('tv', 'sm')}<span>미리보기</span></button>` : '';
+      const snd = can ? `<button data-a="snd" class="iosSnd" title="미리보기 소리 켜기/끄기">${ic(Preview.muted !== false ? 'volOff' : 'volHigh', 'sm')}</button>` : '';
+      el.querySelector('.thumb').appendChild(h(`<div class="iosBar"><div class="iosBtns"><button data-a="go">${ic('play', 'sm')}<span>바로 보기</span></button>${pv}</div>`
+        + `<button data-a="deck" class="iosDeck" title="멀티뷰에 추가">${ic('deck', 'sm')}</button>${snd}</div>`));
       return;
     }
     openVideo(it);

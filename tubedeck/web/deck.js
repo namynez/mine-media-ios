@@ -148,6 +148,7 @@ const Deck = {
       let x = g.querySelector(':scope > .fakeFsX');
       if (on && !x) { x = h(`<button class="fakeFsX" title="전체보기 끝내기">${ic('close')}</button>`); x.onclick = (e) => { e.stopPropagation(); fakeFs(g, false); }; g.appendChild(x); }
       if (!on && x) x.remove();
+      setTimeout(() => dispatchEvent(new Event('resize')), 50); // 칸 크기 다시 맞춤
     };
     $$('.aud button[data-m]', r).forEach(b => b.onclick = () => this.setAudio(b.dataset.m));
     r.querySelector('.indB').onclick = () => { this.showInd = !this.showInd; this.applyInd(); this.save(); toast(this.showInd ? '소리 나는 칸에 🔊 소리 표시' : '🔊 소리 표시 숨김'); };
@@ -156,6 +157,7 @@ const Deck = {
       const g = r.querySelector('.deckMain');
       if (document.fullscreenElement) return document.exitFullscreen();
       if (g.classList.contains('fakeFs')) return fakeFs(g, false);
+      if (window.TDiOS) return fakeFs(g, true); // 아이폰: 시스템 전체 화면 대신 앱 화면을 꽉 채움
       if (g.requestFullscreen) g.requestFullscreen().catch(() => fakeFs(g, true)); else fakeFs(g, true);
     };
     r.querySelector('.pre').onclick = (e) => { e.stopPropagation(); this.presetMenu(e.currentTarget); };
