@@ -1320,6 +1320,8 @@ const gainCache = new Map();        // 영상 ID → 보정 dB
 const measuring = new Map();
 async function setupGraph(){
   if (graphOK) return true;
+  // 아이폰: 웹 오디오는 앱이 백그라운드로 가면 멈춤(소리를 거쳐 내보내므로 같이 멈춤) → 일반 재생으로 (백그라운드 재생이 먼저)
+  if (window.MMiOS) return false;
   if (actx) return false;
   try {
     actx = new (window.AudioContext || window.webkitAudioContext)();
@@ -2324,6 +2326,7 @@ async function setEq(k, quiet){
   const b = $('bEq'); b.classList.toggle('eqon', eqKey !== 'flat'); b.textContent = eqKey === 'flat' ? 'EQ' : EQ_PRESETS[eqKey][0];
   b.title = '이퀄라이저: ' + EQ_PRESETS[eqKey][0];
   if (quiet) return;
+  if (eqKey !== 'flat' && window.MMiOS) toast('아이폰에서는 백그라운드 재생을 위해 이퀄라이저·음량 보정을 쓰지 않아요');
   if (eqKey !== 'flat' && !graphOK && cur >= 0){ await setupGraph(); applyGain(ai, curRes ? gainCache.get(curRes.id) : null, false); }
   applyEq();
 }
