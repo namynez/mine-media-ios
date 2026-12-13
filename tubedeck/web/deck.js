@@ -141,7 +141,7 @@ const Deck = {
     hScroll(r.querySelector('.deckBar')); // 막대가 화면보다 길면(폰) 양쪽에 초록 ‹ › 표시
     r.querySelector('.pp').onclick = () => { const on = this.anyPlaying(); this.tiles.forEach(t => t.player && (on ? t.player.pause() : t.player.play())); };
     ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(ev => r.addEventListener(ev, () => this.updPP(), true));
-    r.querySelector('.dfsX').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); };
+    r.querySelector('.dfsX').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else if (typeof IosFS !== 'undefined' && IosFS.el) IosFS.set(null); };
     // 전체 화면 기능이 없는 웹뷰(아이폰 등): 화면을 꽉 채우는 것으로 대신
     const fakeFs = (g, on) => {
       g.classList.toggle('fakeFs', on); document.body.classList.toggle('fakeFsOn', on);
@@ -156,7 +156,7 @@ const Deck = {
     r.querySelector('.fs').onclick = () => {
       const g = r.querySelector('.deckMain');
       if (document.fullscreenElement) return document.exitFullscreen();
-      if (window.TDiOS) return IosFS.toggle(g, null, true); // 아이폰: 앱이 가로로 돌려 꽉 채움 (일반 재생과 같은 방식)
+      if (window.TDiOS) return IosFS.toggle(g); // 아이폰: 앱이 가로로 돌려 꽉 채움 (일반 재생과 같은 방식, 닫기는 멀티뷰의 ✕)
       if (g.classList.contains('fakeFs')) return fakeFs(g, false);
       if (g.requestFullscreen) g.requestFullscreen().catch(() => fakeFs(g, true)); else fakeFs(g, true);
     };

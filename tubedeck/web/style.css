@@ -1742,3 +1742,10 @@ body.fakeFsOn #top,body.fakeFsOn #side,body.fakeFsOn #dock,body.fakeFsOn #bnav,b
 .fakeFsR svg{width:20px;height:20px}
 .fakeFsX,.fakeFsR{transition:opacity .25s}
 .fakeFs.pl:not(.ui) > .fakeFsR,.fakeFs:not(.pl):not(.fsUi) > .fakeFsR,.fakeFs:not(.pl):not(.fsUi) > .fakeFsX{opacity:0;pointer-events:none}
+/* 아이폰 웹뷰는 스크롤 상자(#main) 안의 고정 위치 요소를 그 상자 영역으로 잘라 보여 줌 → 전체보기 중에는 #main 을 화면 전체로 */
+body.fakeFsOn #main{top:0!important;left:0!important;right:0!important;bottom:0!important}
+/* 아이폰 멀티뷰 전체보기: 안드로이드 전체 화면과 같이 메뉴 줄 숨기고 멀티뷰의 ✕ 사용 (칸을 누르면 3초) */
+html.tdios .deckMain.fakeFs .deckBar{display:none}
+html.tdios .deckMain.fakeFs .dfsX{display:flex;opacity:0;pointer-events:none;transition:opacity .25s}
+html.tdios .deckMain.fakeFs.dUi .dfsX{opacity:.9;pointer-events:auto}
+html.tdios .deckMain.fakeFs > .fakeFsR{right:auto;left:max(10px,env(safe-area-inset-left))}
