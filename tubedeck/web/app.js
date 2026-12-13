@@ -245,6 +245,7 @@ function bindCard(el, it) {
   let t = null;
   let t2 = null;
   el.addEventListener('mouseenter', () => {
+    if (window.TDiOS) return; // 아이폰: 손가락 터치도 마우스 올리기로 와서 첫 터치에 [미리보기] 버튼이 생겨 버림
     t = setTimeout(() => {
       fetch('/api/prep?id=' + it.id).catch(() => { });
       const an = el.querySelector('img.anim');

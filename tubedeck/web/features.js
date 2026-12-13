@@ -571,6 +571,7 @@ const FolderPicker = {
 const Preview = {
   gen: 0, el: null,
   can(el, it) {
+    if (window.TDiOS) return false; // 아이폰: 미리보기 재생기가 영상 자원을 붙잡아 본 재생이 실패하는 일이 있어 끔
     return S.hoverPreview !== false && it && it.id && !it.upcoming && it.type !== 'channel' && it.type !== 'playlist'
       && (el.classList.contains('card') || el.classList.contains('row') || el.classList.contains('short')) && !el.classList.contains('offRow');
   },

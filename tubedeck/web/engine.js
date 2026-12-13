@@ -280,6 +280,8 @@ const Engine = (() => {
   class HlsEng {
     constructor(video, url, onFail, opt = {}) { this.video = video; this.url = url; this.onFail = onFail; this.opt = opt; this.isHls = true; }
     async start() {
+      // 아이폰(MediaSource 없음): hls.js 대신 아이폰 자체 HLS 재생기. 아이패드·PC·안드로이드는 그대로 hls.js
+      if (window.TDiOS && !window.MediaSource && this.video.canPlayType('application/vnd.apple.mpegurl')) return this.startNative();
       await loadHls();
       const live = !!this.opt.live;
       const quick = !!this.opt.quick && !live; // 미리보기: 낮은 화질로 바로 시작, 조금만 받아 둠
@@ -298,7 +300,10 @@ const Engine = (() => {
         if (!d.fatal) return;
         if (d.type === Hls.ErrorTypes.NETWORK_ERROR && ++this.retries < 4) { setTimeout(() => this.hls && this.hls.startLoad(), 800 * this.retries); }
         else if (d.type === Hls.ErrorTypes.MEDIA_ERROR && ++this.retries < 4) h.recoverMediaError();
-        else this.onFail(live ? '방송을 불러오지 못했습니다' : '영상을 불러오지 못했습니다 (' + d.details + ')');
+        else {
+          try { navigator.sendBeacon('/api/log', 'hls 실패: ' + d.type + ' ' + d.details + ' ' + String(d.reason || (d.error && d.error.message) || '').slice(0, 120)); } catch (x) { }
+          this.onFail(live ? '방송을 불러오지 못했습니다' : '영상을 불러오지 못했습니다 (' + d.details + ')');
+        }
       });
       h.on(Hls.Events.FRAG_LOADED, (e, d) => { const st = d.frag && d.frag.stats; if (st && st.loading) { this.bytes = (this.bytes || 0) + st.total; this.ms = (this.ms || 0) + (st.loading.end - st.loading.start); } });
       h.on(Hls.Events.LEVEL_SWITCHED, () => this.opt.onLevel && this.opt.onLevel());
@@ -380,7 +385,37 @@ const Engine = (() => {
     auto() { return !this.hls || (this.lock ? !(this.forcedH > 0) : this.hls.autoLevelEnabled); }
     current() { if (!this.hls) return null; const i = this.hls.currentLevel >= 0 ? this.hls.currentLevel : this.hls.loadLevel; return this.levels[i] || null; }
     get duration() { return this.video.duration; }
-    destroy() { if (this.hls) this.hls.destroy(); this.hls = null; }
+    destroy() {
+      if (this.hls) this.hls.destroy(); this.hls = null;
+      if (this.native) { this.native = false; const v = this.video; if (this._nErr) v.removeEventListener('error', this._nErr); v.removeAttribute('src'); try { v.load(); } catch (e) { } }
+    }
+    // 아이폰 자체 재생기로 HLS 주소를 바로 엶 (화질은 아이폰이 알아서)
+    startNative() {
+      const v = this.video;
+      this.native = true; this.levels = [];
+      v.disableRemotePlayback = false;
+      v.src = this.url;
+      return new Promise((res, rej) => {
+        let done = false;
+        const fin = (err) => {
+          if (done) return; done = true;
+          v.removeEventListener('loadedmetadata', ok); v.removeEventListener('error', bad);
+          if (err) {
+            try { navigator.sendBeacon('/api/log', 'iOS 재생기 실패: ' + err + ' ' + this.url.slice(0, 120)); } catch (x) { }
+            return rej(new Error(err));
+          }
+          if (this.opt.start > 0) try { v.currentTime = this.opt.start; } catch (e) { }
+          // 재생 중 오류도 알려 줌
+          this._nErr = () => { try { navigator.sendBeacon('/api/log', 'iOS 재생기 오류: ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : '?')); } catch (x) { } this.onFail('영상을 불러오지 못했습니다 (아이폰 재생기 ' + (v.error ? v.error.code : '?') + ')'); };
+          v.addEventListener('error', this._nErr);
+          res();
+        };
+        const ok = () => fin(null);
+        const bad = () => fin('아이폰 재생기 오류 ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : '?'));
+        v.addEventListener('loadedmetadata', ok); v.addEventListener('error', bad);
+        setTimeout(() => { if (v.readyState < 1) fin('재생목록을 받지 못했습니다'); }, 20000);
+      });
+    }
     bufferedAhead() { const v = this.video, b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + .3 && b.end(i) >= v.currentTime) return b.end(i) - v.currentTime; return 0; }
     kbps() { return this.ms ? this.bytes * 8 / this.ms : (this.hls ? this.hls.bandwidthEstimate / 1000 : 0); }
   }

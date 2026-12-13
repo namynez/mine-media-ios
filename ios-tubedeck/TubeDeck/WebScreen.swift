@@ -9,13 +9,22 @@ struct WebScreen: UIViewRepresentable {
 }
 
 /// 웹 화면과 앱 사이. 웹 화면은 안드로이드 앱과 같은 이름(window.TDAndroid)으로 앱 기능을 부름 → 여기서 iOS 방식으로
+/// 흔들면 기록 보내기
+final class TDWebView: WKWebView {
+    var onShake: (() -> Void)?
+    override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        if motion == .motionShake { onShake?() } else { super.motionEnded(motion, with: event) }
+    }
+}
+
 final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-    let web: WKWebView
+    let web: TDWebView
 
     // 안드로이드 앱의 TDAndroid 와 같은 모양. 아이폰에서 아직 없는 기능(방송사 로그인·음성 검색·QR)은 넣지 않음 → 화면이 알아서 안내
     private static let bridgeJS = """
     (function () {
       if (window.TDAndroid) return;
+      window.TDiOS = true; // 웹 화면: 아이폰 전용 처리 (자체 재생기, 미리보기 끔)
       const post = (m, a) => { try { webkit.messageHandlers.td.postMessage({ m: m, a: a || [] }); } catch (e) { } };
       const curVideo = () => {
         const vs = [...document.querySelectorAll('video')];
@@ -53,8 +62,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         let ucc = WKUserContentController()
         ucc.addUserScript(WKUserScript(source: WebController.bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         cfg.userContentController = ucc
-        web = WKWebView(frame: .zero, configuration: cfg)
+        web = TDWebView(frame: .zero, configuration: cfg)
         super.init()
+        web.onShake = { [weak self] in self?.askShareLog() }
         ucc.add(self, name: "td")
         web.isOpaque = false
         web.backgroundColor = .black
@@ -130,6 +140,39 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         a.addAction(UIAlertAction(title: "취소", style: .cancel) { _ in completionHandler(nil) })
         a.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler(a.textFields?.first?.text) })
         if let t = top { t.present(a, animated: true) } else { completionHandler(nil) }
+    }
+
+    // 아이폰을 흔들면: 엔진 기록(최근 기록 + 기록 파일)을 파일로 만들어 공유 (문제 확인용)
+    private func askShareLog() {
+        guard let t = top, !(t is UIActivityViewController), !(t is UIAlertController) else { return }
+        let a = UIAlertController(title: "기록 보내기", message: "문제 확인용으로 TubeDeck 기록을 파일로 보낼까요?\n(영상 주소·오류 내용이 들어 있어요. 로그인 정보는 없어요)", preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "취소", style: .cancel))
+        a.addAction(UIAlertAction(title: "보내기", style: .default) { [weak self] _ in self?.shareLog() })
+        t.present(a, animated: true)
+    }
+
+    private func shareLog() {
+        let g = DispatchGroup()
+        var parts = ["", "", ""]
+        for (i, path) in ["api/log", "api/logfile", "api/crash"].enumerated() {
+            g.enter()
+            URLSession.shared.dataTask(with: Engine.base.appendingPathComponent(path)) { d, _, _ in
+                parts[i] = d.flatMap { String(data: $0, encoding: .utf8) } ?? "(없음)"
+                g.leave()
+            }.resume()
+        }
+        g.notify(queue: .main) { [weak self] in
+            guard let self, let t = self.top else { return }
+            let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            let head = "TubeDeck iOS \(v) · \(UIDevice.current.model) iOS \(UIDevice.current.systemVersion) · \(Date())\n"
+            let text = head + "\n== 최근 기록 ==\n" + parts[0] + "\n\n== 기록 파일 ==\n" + parts[1] + "\n\n== 멈춤 기록 ==\n" + parts[2]
+            let f = FileManager.default.temporaryDirectory.appendingPathComponent("TubeDeck-log.txt")
+            try? text.write(to: f, atomically: true, encoding: .utf8)
+            let vc = UIActivityViewController(activityItems: [f], applicationActivities: nil)
+            vc.popoverPresentationController?.sourceView = self.web
+            vc.popoverPresentationController?.sourceRect = CGRect(x: self.web.bounds.midX, y: self.web.bounds.midY, width: 1, height: 1)
+            t.present(vc, animated: true)
+        }
     }
 
     // window.TDAndroid → 앱
