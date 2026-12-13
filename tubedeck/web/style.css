@@ -1740,3 +1740,5 @@ body.fakeFsOn #top,body.fakeFsOn #side,body.fakeFsOn #dock,body.fakeFsOn #bnav,b
 .fakeFsR{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));z-index:9001;width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;opacity:.75}
 .fakeFsR.withX{right:calc(max(10px,env(safe-area-inset-right)) + 48px)}
 .fakeFsR svg{width:20px;height:20px}
+.fakeFsX,.fakeFsR{transition:opacity .25s}
+.fakeFs.pl:not(.ui) > .fakeFsR,.fakeFs:not(.pl):not(.fsUi) > .fakeFsR,.fakeFs:not(.pl):not(.fsUi) > .fakeFsX{opacity:0;pointer-events:none}

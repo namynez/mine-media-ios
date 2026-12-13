@@ -158,7 +158,8 @@ const IosFS = {
   set(el, cb, withX) {
     const old = this.el;
     if (old && old !== el) {
-      old.classList.remove('fakeFs');
+      old.classList.remove('fakeFs', 'fsUi');
+      if (old._fsTouch) { old.removeEventListener('pointerdown', old._fsTouch, true); old._fsTouch = null; }
       old.querySelectorAll(':scope > .fakeFsX, :scope > .fakeFsR').forEach(x => x.remove());
       if (old._fsCb) { const f = old._fsCb; old._fsCb = null; f(false); }
     }
@@ -176,6 +177,10 @@ const IosFS = {
         r.onclick = (e) => { e.stopPropagation(); try { webkit.messageHandlers.td.postMessage({ m: 'rotate', a: [] }); } catch (x) { } setTimeout(() => dispatchEvent(new Event('resize')), 400); };
         el.appendChild(r);
       }
+      // ✕·⟳ 는 컨트롤이 보일 때만: 일반 재생은 플레이어의 컨트롤(.ui)을 따르고, 멀티뷰는 터치하면 3초
+      const show = () => { el.classList.add('fsUi'); clearTimeout(el._fsT); el._fsT = setTimeout(() => el.classList.remove('fsUi'), 3000); };
+      if (!el.classList.contains('pl')) { el._fsTouch = show; el.addEventListener('pointerdown', show, true); }
+      show();
       el._fsCb = cb || null; if (cb) cb(true);
     }
     try { webkit.messageHandlers.td.postMessage({ m: 'full', a: [!!el] }); } catch (e) { }
