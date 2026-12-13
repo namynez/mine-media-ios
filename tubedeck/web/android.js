@@ -189,14 +189,21 @@
   // 작은 창 버튼 (▶/❚❚, 다음)
   // ---- 좌우로 밀어서 뒤로·앞으로 (브라우저처럼): 오른쪽으로 밀면 이전 화면, 왼쪽으로 밀면 다음 화면 ----
   {
-    const NO = '.deck,.hscroll,.hsRow,.chips,.filters,.wPlayerSlot,.cmSheet,.trSheet,.shCm,.menu,.sheet,input,textarea,select,[contenteditable],.pvBar,#dock,.toast';
+    const NO = '.deck,.hscroll,.hsRow,.chips,.filters,.chapList,.wPlayerSlot,.cmSheet,.trSheet,.shCm,.menu,.sheet,input,textarea,select,[contenteditable],.pvBar,#dock,.toast';
     const bub = document.createElement('div'); bub.className = 'swNav'; bub.innerHTML = ic('back');
+    // 옆으로 스크롤되는 곳(챕터 줄 등) 위에서 민 것은 그 줄을 넘기는 것 → 앞뒤 이동 안 함 (이름을 몰라도)
+    const inHScroll = (el) => {
+      for (let n = el; n && n !== document.body && n.nodeType === 1; n = n.parentElement) {
+        if (n.scrollWidth > n.clientWidth + 2) { const o = getComputedStyle(n).overflowX; if (o === 'auto' || o === 'scroll') return true; }
+      }
+      return false;
+    };
     let st = null;
     const reset = () => { st = null; bub.className = 'swNav'; bub.style.transform = ''; };
     document.addEventListener('touchstart', (e) => {
       // 영상 플레이어 위는 제외 (두 번 눌러 이동 등). 쇼츠는 좌우=뒤로·앞으로, 위아래=다음 쇼츠라 같이 씀
       const inPl = e.target.closest && e.target.closest('.pl') && !e.target.closest('.shorts');
-      if (e.touches.length !== 1 || inPl || (e.target.closest && e.target.closest(NO)) || document.body.classList.contains('cmOpen')) { st = null; return; }
+      if (e.touches.length !== 1 || inPl || (e.target.closest && e.target.closest(NO)) || document.body.classList.contains('cmOpen') || inHScroll(e.target)) { st = null; return; }
       const t = e.touches[0]; st = { x: t.clientX, y: t.clientY, mode: null };
     }, { passive: true, capture: true });
     document.addEventListener('touchmove', (e) => {
