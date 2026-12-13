@@ -2072,6 +2072,8 @@ async function setList(id, songsArr, quiet){
     if (curSong && cur < 0){ songs.unshift(curSong); cur = 0; }
     queuedNext = null;
   }
+  // 아이폰: 리스트를 바꾼 뒤 소리 처리(웹 오디오)가 멈춰 있으면 재생은 되는데 소리만 안 나옴 → 다시 깨움
+  try { if (typeof actx !== 'undefined' && actx && actx.state !== 'running' && A.some(a => !a.paused)) actx.resume(); } catch(e){}
   if (view.kind === 'my' && view.listId === id){ const st = $('scroller').scrollTop; openList(id); $('scroller').scrollTop = st; }
   else refreshAddButtons();
   renderListBar();

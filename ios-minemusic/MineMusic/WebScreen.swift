@@ -176,7 +176,22 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         t.present(a, animated: true)
     }
 
+    // 재생기 상태 (소리가 안 날 때 원인 찾기): 웹 오디오 상태·두 오디오 요소·음량 보정
+    private static let diagJS = """
+    (function(){ try {
+      const a2 = (typeof A !== 'undefined' ? A : []).map((a, i) => ({ i, paused: a.paused, t: Math.round(a.currentTime), vol: a.volume, muted: a.muted, rs: a.readyState, ns: a.networkState, err: a.error && a.error.code, src: (a.currentSrc || '').slice(-70),
+        gain: (typeof gnodes !== 'undefined' && gnodes[i]) ? gnodes[i].gain.value : null }));
+      return JSON.stringify({ ai: typeof ai !== 'undefined' ? ai : null, cur: typeof cur !== 'undefined' ? cur : null, songs: typeof songs !== 'undefined' ? songs.length : null,
+        actx: (typeof actx !== 'undefined' && actx) ? actx.state : 'none', graphOK: typeof graphOK !== 'undefined' ? graphOK : null, normOn: typeof normOn !== 'undefined' ? normOn : null,
+        eqPre: (typeof eqPre !== 'undefined' && eqPre) ? eqPre.gain.value : null, primer: typeof mkPrimer !== 'undefined' ? !!mkPrimer : null, audio: a2 }, null, 1);
+    } catch (e) { return 'diag error: ' + e; } })()
+    """
+
     private func shareLog() {
+        web.evaluateJavaScript(Self.diagJS) { [weak self] r, _ in self?.shareLog(diag: (r as? String) ?? "(없음)") }
+    }
+
+    private func shareLog(diag: String) {
         let g = DispatchGroup()
         var parts = ["", "", ""]
         for (i, path) in ["api/log", "api/logfile", "api/crash"].enumerated() {
@@ -190,7 +205,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             guard let self, let t = self.top else { return }
             let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
             let head = "MineMusic iOS \(v) · \(UIDevice.current.model) iOS \(UIDevice.current.systemVersion) · \(Date())\n"
-            let text = head + "\n== 최근 기록 ==\n" + parts[0] + "\n\n== 기록 파일 ==\n" + parts[1] + "\n\n== 멈춤 기록 ==\n" + parts[2]
+            let text = head + "\n== 재생기 상태 ==\n" + diag + "\n\n== 최근 기록 ==\n" + parts[0] + "\n\n== 기록 파일 ==\n" + parts[1] + "\n\n== 멈춤 기록 ==\n" + parts[2]
             let f = FileManager.default.temporaryDirectory.appendingPathComponent("MineMusic-log.txt")
             try? text.write(to: f, atomically: true, encoding: .utf8)
             let vc = UIActivityViewController(activityItems: [f], applicationActivities: nil)
