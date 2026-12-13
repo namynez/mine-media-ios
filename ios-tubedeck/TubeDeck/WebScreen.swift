@@ -59,7 +59,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         cfg.allowsPictureInPictureMediaPlayback = true
         cfg.allowsAirPlayForMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
-        cfg.websiteDataStore = .default() // 설정·기록은 앱 안에만 (localStorage)
+        cfg.websiteDataStore = .default()
+        if #available(iOS 16.4, *) { cfg.preferences.isElementFullscreenEnabled = true } // 멀티뷰 전체보기 (요소 전체 화면) // 설정·기록은 앱 안에만 (localStorage)
         let ucc = WKUserContentController()
         ucc.addUserScript(WKUserScript(source: WebController.bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         cfg.userContentController = ucc

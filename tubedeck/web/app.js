@@ -219,6 +219,15 @@ function bindCard(el, it) {
     if (a) {
       e.stopPropagation();
       const act = a.dataset.a;
+      // 아이폰: 카드를 한 번 누르면 나오는 [바로 보기]·[미리보기]·[멀티뷰]
+      const ib = window.TDiOS && a.closest('.iosBar');
+      if (ib) {
+        ib.remove();
+        if (act === 'go') { Preview.stop(); openVideo(it); }
+        else if (act === 'pv') Promise.resolve(Preview.start(el, it)).catch(() => { }).then(() => { if (!Preview.v || Preview.el !== el) toast('미리보기를 할 수 없어요'); });
+        else if (act === 'deck') Deck.add(it);
+        return;
+      }
       if (act === 'later') { toggleLater(it); a.classList.toggle('done', LATER.has(it.id)); a.innerHTML = ic(LATER.has(it.id) ? 'check' : 'later') + '<span class="tip">나중에 볼 동영상</span>'; }
       else if (act === 'deck') { Deck.add(it); }
       else if (act === 'pv') {
@@ -229,6 +238,15 @@ function bindCard(el, it) {
       }
       else if (act === 'ch' && it.channelId) go('#/channel/' + it.channelId);
       else if (act === 'more') { const r = a.getBoundingClientRect(); popMenu(r.left - 160, r.bottom + 4, videoActions(it)); }
+      return;
+    }
+    if (window.TDiOS && el.querySelector('.thumb') && it.type !== 'channel' && it.type !== 'playlist' && it.type !== 'short' && !el.classList.contains('short')) {
+      if (Preview.el === el) { Preview.stop(); openVideo(it); return; } // 미리보기 중에 누르면 바로 보기
+      const had = el.querySelector('.iosBar');
+      document.querySelectorAll('.iosBar').forEach(b => b.remove());
+      if (had) return; // 버튼 밖을 다시 누르면 닫기
+      const pv = Preview.can(el, it) ? `<button data-a="pv">${ic('tv', 'sm')}<span>미리보기</span></button>` : '';
+      el.querySelector('.thumb').appendChild(h(`<div class="iosBar"><button data-a="go">${ic('play', 'sm')}<span>바로 보기</span></button>${pv}<button data-a="deck">${ic('deck', 'sm')}<span>멀티뷰</span></button></div>`));
       return;
     }
     openVideo(it);

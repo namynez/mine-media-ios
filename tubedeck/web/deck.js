@@ -142,10 +142,22 @@ const Deck = {
     r.querySelector('.pp').onclick = () => { const on = this.anyPlaying(); this.tiles.forEach(t => t.player && (on ? t.player.pause() : t.player.play())); };
     ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(ev => r.addEventListener(ev, () => this.updPP(), true));
     r.querySelector('.dfsX').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); };
+    // 전체 화면 기능이 없는 웹뷰(아이폰 등): 화면을 꽉 채우는 것으로 대신
+    const fakeFs = (g, on) => {
+      g.classList.toggle('fakeFs', on); document.body.classList.toggle('fakeFsOn', on);
+      let x = g.querySelector(':scope > .fakeFsX');
+      if (on && !x) { x = h(`<button class="fakeFsX" title="전체보기 끝내기">${ic('close')}</button>`); x.onclick = (e) => { e.stopPropagation(); fakeFs(g, false); }; g.appendChild(x); }
+      if (!on && x) x.remove();
+    };
     $$('.aud button[data-m]', r).forEach(b => b.onclick = () => this.setAudio(b.dataset.m));
     r.querySelector('.indB').onclick = () => { this.showInd = !this.showInd; this.applyInd(); this.save(); toast(this.showInd ? '소리 나는 칸에 🔊 소리 표시' : '🔊 소리 표시 숨김'); };
     r.querySelector('.fl').onclick = () => { this.fill = !this.fill; this.save(); this.render(); };
-    r.querySelector('.fs').onclick = () => { const g = r.querySelector('.deckMain'); if (document.fullscreenElement) document.exitFullscreen(); else g.requestFullscreen().catch(() => { }); };
+    r.querySelector('.fs').onclick = () => {
+      const g = r.querySelector('.deckMain');
+      if (document.fullscreenElement) return document.exitFullscreen();
+      if (g.classList.contains('fakeFs')) return fakeFs(g, false);
+      if (g.requestFullscreen) g.requestFullscreen().catch(() => fakeFs(g, true)); else fakeFs(g, true);
+    };
     r.querySelector('.pre').onclick = (e) => { e.stopPropagation(); this.presetMenu(e.currentTarget); };
     r.querySelector('.clr').onclick = () => { if (this.tiles.length) confirmBox('멀티뷰를 비울까요?', '모든 칸의 영상을 닫습니다.', '비우기', () => this.clear()); };
     r.querySelector('.addB').onclick = () => this.drawerOpen ? this.closeDrawer() : this.openDrawer(-1);
