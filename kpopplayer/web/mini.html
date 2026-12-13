@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" href="/icon.png">
+<title>KCP-MINI 미니 플레이어</title>
+<style>
+  :root{--accent:#2ee07a;--W:400px;--H:120px}
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#11141a;color:#fff;
+    font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+  button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
+  svg{fill:currentColor;display:block}
+
+  .w{position:relative;width:var(--W);height:var(--H);display:flex;overflow:hidden;cursor:grab;background:#11141a}
+  .w.drag{cursor:grabbing}
+  .bg{position:absolute;inset:-40px;background:#151820 center/cover no-repeat;filter:blur(26px) brightness(.45) saturate(1.6);transform:scale(1.15);transition:background-image .6s}
+  .shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.05),rgba(0,0,0,.35));pointer-events:none}
+  .frame{position:absolute;inset:0;box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);pointer-events:none;z-index:5}
+
+  .art{position:relative;flex:none;width:var(--H);height:var(--H);background:#1d2129;overflow:hidden;color:#4b515d;font-size:34px;display:flex;align-items:center;justify-content:center}
+  .art img{width:100%;height:100%;object-fit:cover;display:block;-webkit-user-drag:none}
+  .art::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 70%,rgba(0,0,0,.25))}
+  .art .eq{position:absolute;left:8px;bottom:9px;display:flex;gap:2px;align-items:flex-end;height:12px;z-index:2;opacity:0;transition:opacity .3s}
+  .art .eq i{width:3px;background:var(--accent);border-radius:1px;animation:eq 1s ease-in-out infinite}
+  .art .eq i:nth-child(2){animation-delay:-.35s}.art .eq i:nth-child(3){animation-delay:-.7s}
+  .playing .art .eq{opacity:1}
+  @keyframes eq{0%,100%{height:3px}50%{height:12px}}
+
+  .body{position:relative;flex:1;min-width:0;padding:10px 12px 12px 14px;display:flex;flex-direction:column}
+  .tw{overflow:hidden;white-space:nowrap;margin-right:50px;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent)}
+  .t{display:inline-block;font-size:14.5px;font-weight:800;letter-spacing:-.2px;padding-right:20px}
+  .t.marq{animation:marq var(--dur,8s) ease-in-out infinite alternate}
+  @keyframes marq{0%,18%{transform:translateX(0)}82%,100%{transform:translateX(calc(-1 * var(--dist)))}}
+  .a{margin-top:2px;font-size:12px;color:rgba(255,255,255,.68);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ly{margin-top:5px;font-size:12.5px;color:#cdf9de;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:17px;transition:opacity .25s}
+  .ly.dim{color:rgba(255,255,255,.45)}
+  .row{margin-top:auto;display:flex;align-items:center;gap:4px}
+  .btn{width:30px;height:30px;border-radius:50%;color:rgba(255,255,255,.85);transition:background .15s,transform .15s}
+  .btn:hover{background:rgba(255,255,255,.13);color:#fff}
+  .btn svg{width:19px;height:19px}
+  .play{width:34px;height:34px;background:#fff;color:#0b0d11;margin:0 2px}
+  .play:hover{background:#fff;color:#0b0d11;transform:scale(1.07)}
+  .play svg{width:20px;height:20px}
+  .btn.on{color:var(--accent)}
+  .time{margin-left:auto;font-size:11.5px;color:rgba(255,255,255,.68);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+  .win{position:absolute;top:7px;right:7px;display:flex;gap:2px;opacity:0;transition:opacity .2s;z-index:6}
+  .w:hover .win{opacity:1}
+  .win button{width:22px;height:22px;border-radius:6px;color:rgba(255,255,255,.75);background:rgba(0,0,0,.25)}
+  .win button:hover{color:#fff;background:rgba(255,255,255,.18)}
+  .win .x:hover{background:#c42b1c}
+  .win svg{width:14px;height:14px}
+
+  .prog{position:absolute;left:0;right:0;bottom:0;height:10px;z-index:4;display:flex;align-items:flex-end;cursor:default}
+  .prog.can{cursor:pointer}
+  .prog .tr{position:relative;width:100%;height:3px;background:rgba(255,255,255,.14);transition:height .15s}
+  .prog.can:hover .tr{height:5px}
+  .prog .pg{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--accent);transition:width .26s linear}
+
+  .toast{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.7);padding:6px 12px;border-radius:16px;font-size:12px;
+         opacity:0;transition:opacity .2s;pointer-events:none;z-index:7;display:flex;gap:6px;align-items:center}
+  .toast.show{opacity:1}
+  .dot{width:10px;height:10px;border:2px solid rgba(255,255,255,.25);border-top-color:var(--accent);border-radius:50%;animation:sp .9s linear infinite;flex:none}
+  @keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="w" id="w">
+  <div class="bg" id="bg"></div>
+  <div class="shade"></div>
+  <div class="art" id="art" >♪<div class="eq"><i></i><i></i><i></i></div></div>
+  <div class="body">
+    <div class="tw" id="tw"><span class="t" id="t">연결 중…</span></div>
+    <div class="a" id="a"></div>
+    <div class="ly" id="ly"></div>
+    <div class="row">
+      <button class="btn" id="bPrev" title="이전 곡"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+      <button class="btn play" id="bPlay" title="재생/일시정지"><svg viewBox="0 0 24 24" id="pi"><path d="M8 5v14l11-7z"/></svg></button>
+      <button class="btn" id="bNext" title="다음 곡"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+      <button class="btn" id="bShuf" title="셔플"><svg viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M10.6 9.2 5.4 4 4 5.4l5.2 5.2 1.4-1.4ZM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4h-5.5Zm.3 9.4-1.4 1.4 3.1 3.1-2 2H20v-5.5l-2 2-3.2-3Z"/></svg></button>
+      <div class="time" id="time">0:00 / 0:00</div>
+    </div>
+  </div>
+  <div class="win">
+    <button id="bRestore" title="원래 창으로"><svg viewBox="0 0 24 24"><path d="M5 5h6v2H7v4H5V5zm14 14h-6v-2h4v-4h2v6zM13 5h6v6h-2V7h-4V5zM5 13h2v4h4v2H5v-6z"/></svg></button>
+    <button id="bClose" title="작업 표시줄로 내리기 (음악은 계속 재생, 작업 표시줄 아이콘을 누르면 다시 열림)"><svg viewBox="0 0 24 24"><path d="M5 17h14v2.2H5z"/></svg></button>
+  </div>
+  <div class="prog" id="prog"><div class="tr"><div class="pg" id="pg"></div></div></div>
+  <div class="frame"></div>
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const W = 400, H = 120;
+const bc = new BroadcastChannel('kcp');
+let st = null, lastMsg = 0, lastTitle = null, lastArt = null;
+const fmt = s => { if(!isFinite(s) || s < 0) s = 0; s = Math.floor(s); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); };
+const send = (c, v) => bc.postMessage({type:'cmd', c, v});
+const api = (p) => fetch(p, {method:'POST'}).catch(() => {});
+
+/* ---------- 창 크기/모양 정보를 프로그램에 알림 ---------- */
+let lastMetrics = '';
+function reportMetrics(){
+  // 창 테두리 두께만 알리고, 값이 바뀌었을 때만 보냄 (창 크기 조정 ↔ 보고가 반복되며 깜빡이지 않게)
+  const m = JSON.stringify({dpr: devicePixelRatio || 1, dw: Math.max(0, outerWidth - innerWidth), dh: Math.max(0, outerHeight - innerHeight), w: W, h: H});
+  const key = (devicePixelRatio || 1) + '|' + W + '|' + H;   // 배율·크기가 바뀔 때만 (테두리 값의 작은 흔들림은 무시)
+  if (key === lastMetrics) return;
+  lastMetrics = key;
+  fetch('/api/mini/metrics', {method:'POST', headers:{'Content-Type':'application/json'}, body: m}).catch(() => { lastMetrics = ''; });
+}
+reportMetrics(); setTimeout(reportMetrics, 600);
+let rt = null; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(reportMetrics, 500); });
+
+/* ---------- 상태 표시 ---------- */
+function setArt(srcs){
+  const key = (srcs || []).join('|');
+  if (key === lastArt) return; lastArt = key;
+  const box = $('art'); box.querySelectorAll('img').forEach(i => i.remove());
+  box.firstChild && box.firstChild.nodeType === 3 && (box.firstChild.textContent = srcs && srcs.length ? '' : '♪');
+  $('bg').style.backgroundImage = '';
+  if (!srcs || !srcs.length) return;
+  const img = document.createElement('img'); img.referrerPolicy = 'no-referrer'; img.alt = '';
+  let k = 0;
+  img.onload = () => { $('bg').style.backgroundImage = 'url("' + img.src.replace(/"/g,'') + '")'; };
+  img.onerror = () => { k++; if (k < srcs.length) img.src = srcs[k]; else { img.remove(); box.firstChild.textContent = '♪'; } };
+  img.src = srcs[0];
+  box.insertBefore(img, box.querySelector('.eq'));
+}
+function setTitle(t){
+  if (t === lastTitle) return; lastTitle = t;
+  const el = $('t'); el.textContent = t; el.classList.remove('marq');
+  requestAnimationFrame(() => {
+    const over = el.scrollWidth - $('tw').clientWidth;
+    if (over > 4){ el.style.setProperty('--dist', over + 'px'); el.style.setProperty('--dur', Math.max(4, over / 25) + 's'); el.classList.add('marq'); }
+  });
+}
+function render(s){
+  st = s; lastMsg = Date.now();
+  setTitle(s.title || '재생 대기 중');
+  $('a').textContent = (s.artist || '') + (s.rank ? '  ·  ' + s.rank + '위' : '');
+  const ly = $('ly');
+  if (s.status){ ly.innerHTML = '<span style="display:inline-flex;gap:6px;align-items:center"><span class="dot"></span></span>'; ly.firstChild.appendChild(document.createTextNode(s.status)); ly.className = 'ly dim'; }
+  else if (s.lyric){ if (ly.textContent !== s.lyric){ ly.textContent = s.lyric; } ly.className = 'ly'; }
+  else { ly.textContent = s.album ? '♪ ' + s.album : ''; ly.className = 'ly dim'; }
+  setArt(s.srcs);
+  $('w').classList.toggle('playing', !!s.playing);
+  $('pi').innerHTML = s.playing ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
+  $('time').textContent = fmt(s.t) + ' / ' + fmt(s.d);
+  $('pg').style.width = s.d > 0 ? Math.min(100, s.t / s.d * 100) + '%' : '0';
+  $('prog').classList.toggle('can', !!s.seek);
+  $('bShuf').classList.toggle('on', !!s.shuffle);
+  const dt = 'KCP-MINI ' + (s.title || ''); if (document.title !== dt) document.title = dt;
+}
+bc.onmessage = e => { if (e.data && e.data.type === 'state') render(e.data.s); };
+bc.postMessage({type:'hello'});
+setInterval(() => { if (Date.now() - lastMsg > 4000){ bc.postMessage({type:'hello'}); if (Date.now() - lastMsg > 8000) { setTitle('메인 창과 연결 중…'); } } }, 2000);
+
+/* ---------- 조작 ---------- */
+const stop = e => e.stopPropagation();
+['bPrev','bPlay','bNext','bShuf','bRestore','bClose','prog'].forEach(id => $(id).addEventListener('pointerdown', stop));
+$('bPlay').onclick = () => send('toggle');
+$('bNext').onclick = () => send('next');
+$('bPrev').onclick = () => send('prev');
+$('bShuf').onclick = () => send('shuffle');
+$('bRestore').onclick = () => api('/api/mini/restore');
+$('bClose').onclick = () => api('/api/mini/hide');
+// 버튼이 아닌 곳을 더블클릭하면 원래 창으로 (끌어서 옮기기가 마우스를 잡고 있어 창 전체에서 받음)
+$('w').addEventListener('dblclick', e => { if (!e.target.closest('button, .prog')) api('/api/mini/restore'); });
+$('prog').addEventListener('click', e => {
+  if (!st || !st.seek) return;
+  const r = $('prog').getBoundingClientRect();
+  send('seek', Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
+});
+let tt = null;
+function toast(html){ const t = $('toast'); t.innerHTML = html; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 900); }
+addEventListener('wheel', e => {
+  e.preventDefault();
+  send('vol', e.deltaY < 0 ? 5 : -5);
+  setTimeout(() => { if (st) toast('🔊 ' + Math.round(st.vol) + '%'); }, 60);
+}, {passive:false});
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space'){ e.preventDefault(); send('toggle'); }
+  else if (e.code === 'ArrowRight') send(e.ctrlKey ? 'next' : 'fwd');
+  else if (e.code === 'ArrowLeft') send(e.ctrlKey ? 'prev' : 'back');
+  else if (e.code === 'Escape') api('/api/mini/restore');
+});
+
+/* ---------- 끌어서 옮기기 ---------- */
+let drag = null, moving = false, pend = null;
+async function pushMove(save){
+  if (moving && !save) return;
+  if (!pend) return;
+  moving = true;
+  const p = pend; pend = null;
+  await fetch('/api/mini/move?x=' + p.x + '&y=' + p.y + (save ? '&save=1' : ''), {method:'POST'}).catch(() => {});
+  moving = false;
+  if (pend) pushMove(false);
+}
+$('w').addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  // 누르는 즉시 끌기 상태 시작. 창의 현재 위치는 서버에서 받아오되, 그 사이 버튼을 떼면 아무것도 하지 않음
+  const d = {sx: e.screenX, sy: e.screenY, id: e.pointerId, base: null, moved: false, last: null};
+  drag = d;
+  try { $('w').setPointerCapture(e.pointerId); } catch(_){}
+  fetch('/api/mini/dragstart', {method:'POST'}).then(r => r.json()).then(r => { if (drag === d) d.base = r; }).catch(() => {});
+});
+$('w').addEventListener('pointermove', e => {
+  if (!drag) return;
+  if ((e.buttons & 1) === 0){ endDrag(e); return; }   // 버튼을 이미 뗐으면 끌기 종료
+  const dpr = devicePixelRatio || 1;
+  const dx = Math.round((e.screenX - drag.sx) * dpr), dy = Math.round((e.screenY - drag.sy) * dpr);
+  if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4 * dpr) return;   // 살짝 흔들린 건 무시 (클릭/더블클릭)
+  if (!drag.base) return;
+  drag.moved = true;
+  $('w').classList.add('drag');
+  pend = {x: drag.base.x + dx, y: drag.base.y + dy}; drag.last = pend;
+  pushMove(false);
+});
+function endDrag(e){
+  try { $('w').releasePointerCapture(e.pointerId); } catch(_){}
+  if (!drag) return;
+  $('w').classList.remove('drag');
+  const d = drag; drag = null;
+  if (d.moved && d.last){ pend = d.last; pushMove(true); }   // 놓은 위치 저장
+}
+$('w').addEventListener('pointerup', endDrag);
+$('w').addEventListener('pointercancel', endDrag);
+</script>
+</body>
+</html>

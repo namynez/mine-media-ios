@@ -4,3 +4,9 @@ ios-tubedeck/Payload/
 ios-tubedeck/*.ipa
 ios-tubedeck/*.xcodeproj/
 ios-tubedeck/TubeDeck/Info.plist
+ios-minemusic/build/
+ios-minemusic/out/
+ios-minemusic/Payload/
+ios-minemusic/*.ipa
+ios-minemusic/*.xcodeproj/
+ios-minemusic/MineMusic/Info.plist
