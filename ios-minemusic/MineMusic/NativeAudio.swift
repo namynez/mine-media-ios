@@ -147,10 +147,11 @@ final class NativeAudio: NSObject {
     private func setupRemote() {
         let rc = MPRemoteCommandCenter.shared()
         [rc.skipForwardCommand, rc.skipBackwardCommand, rc.seekForwardCommand, rc.seekBackwardCommand].forEach { $0.isEnabled = false }
-        rc.playCommand.addTarget { [weak self] _ in self?.remotePlay(); return .success }
-        rc.pauseCommand.addTarget { [weak self] _ in self?.remotePause(); return .success }
+        rc.playCommand.addTarget { [weak self] _ in self?.rlog("재생"); self?.remotePlay(); return .success }
+        rc.pauseCommand.addTarget { [weak self] _ in self?.rlog("멈춤"); self?.remotePause(); return .success }
         rc.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self else { return .success }
+            self.rlog("재생/멈춤")
             if self.voices[self.lead].playing || self.voices[self.lead].wantPlay { self.remotePause() } else { self.remotePlay() }
             return .success
         }
@@ -164,6 +165,15 @@ final class NativeAudio: NSObject {
         [rc.playCommand, rc.pauseCommand, rc.togglePlayPauseCommand, rc.nextTrackCommand, rc.previousTrackCommand, rc.changePlaybackPositionCommand].forEach { $0.isEnabled = true }
     }
 
+    // 잠금 화면·이어폰 버튼 기록 (흔들어 보내는 기록에 남음)
+    private func rlog(_ m: String) {
+        let v = voices[lead]
+        var r = URLRequest(url: Engine.base.appendingPathComponent("api/phone/log"))
+        r.httpMethod = "POST"
+        r.httpBody = "앱 미디어 버튼: \(m) (재생 중 \(v.playing), 파일 \(v.file != nil))".data(using: .utf8)
+        session.dataTask(with: r).resume()
+    }
+
     private func cmd(_ a: String, _ d: [String: Any] = [:]) {
         lastActive = Date()
         let j = (try? JSONSerialization.data(withJSONObject: d)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -172,7 +182,7 @@ final class NativeAudio: NSObject {
 
     // 재생·멈춤은 앱이 바로 (화면이 잠들어 있어도 됨) → 화면에는 알림
     private func remotePlay() {
-        lastActive = Date()
+        lastActive = Date(); lastPause = .distantPast
         let v = voices[lead]
         guard !v.playing, v.file != nil || v.av != nil else { return cmd("play") }
         ensureRunning()
@@ -181,9 +191,17 @@ final class NativeAudio: NSObject {
         updateNowPlaying()
     }
 
+    private var lastPause = Date.distantPast
     private func remotePause() {
         lastActive = Date()
-        for v in voices where v.playing || v.wantPlay { v.pause(); emit(v.i, "pause", ["t": v.pausedAt]) }
+        let on = voices.filter { $0.playing || $0.wantPlay }
+        // 블루투스 이어폰이 상태를 잘못 알고 '멈춤'만 보내는 경우: 멈춘 상태에서 '멈춤'이 또 오면 다시 누른 것으로 보고 재생 (화면과 같은 방식)
+        if on.isEmpty {
+            if Date().timeIntervalSince(lastPause) < 30 * 60 { lastPause = .distantPast; remotePlay() }
+            return
+        }
+        lastPause = Date()
+        for v in on { v.pause(); emit(v.i, "pause", ["t": v.pausedAt]) }
         updateNowPlaying()
     }
 

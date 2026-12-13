@@ -31,7 +31,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
       const post = (m, a) => { try { webkit.messageHandlers.td.postMessage({ m: m, a: a || [] }); } catch (e) { } };
       // 안드로이드 앱의 MMAndroid 와 같은 모양
       window.MMAndroid = {
-        media: () => { },        // 잠금 화면·이어폰 조작은 웹의 미디어 세션(navigator.mediaSession)이 함
+        media: (on, t, ar, al, art) => { try { webkit.messageHandlers.nm.postMessage({ op: 'meta', title: t || '', artist: ar || '', album: al || '', art: art ? location.origin + art : '' }); } catch (e) { } }, // 잠금 화면 곡 정보 → 앱
         scanQr: () => post('scanQr'),
         hasAudio: () => true,    // 아이폰: 앱의 문서 폴더(파일 앱)라 권한이 필요 없음
         askAudio: () => { },
