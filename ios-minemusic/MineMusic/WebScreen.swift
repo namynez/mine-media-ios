@@ -19,6 +19,7 @@ final class TDWebView: WKWebView {
 
 final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     let web: TDWebView
+    let audio = NativeAudio()
     private var navObs: [NSKeyValueObservation] = []
 
     // 안드로이드 앱의 TDAndroid 와 같은 모양. 아이폰에서 아직 없는 기능(방송사 로그인·음성 검색·QR)은 넣지 않음 → 화면이 알아서 안내
@@ -59,6 +60,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         cfg.websiteDataStore = .default()
         if #available(iOS 16.4, *) { cfg.preferences.isElementFullscreenEnabled = true } // 멀티뷰 전체보기 (요소 전체 화면) // 설정·기록은 앱 안에만 (localStorage)
         let ucc = WKUserContentController()
+        ucc.addUserScript(WKUserScript(source: nativeAudioJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)) // 소리는 아이폰 오디오 엔진이 (백그라운드에서도)
         ucc.addUserScript(WKUserScript(source: WebController.bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         cfg.userContentController = ucc
         web = TDWebView(frame: .zero, configuration: cfg)
@@ -69,6 +71,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                   web.observe(\.canGoForward) { [weak self] _, _ in self?.updateNav() },
                   web.observe(\.url) { [weak self] _, _ in self?.updateNav() }]
         ucc.add(self, name: "td")
+        ucc.add(self, name: "nm")
+        audio.web = web
         web.isOpaque = false
         web.backgroundColor = .black
         web.scrollView.backgroundColor = .black
@@ -223,6 +227,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
 
     // window.TDAndroid → 앱
     func userContentController(_ ucc: WKUserContentController, didReceive msg: WKScriptMessage) {
+        if msg.name == "nm" { if let d = msg.body as? [String: Any] { audio.handle(d) }; return }
         guard let d = msg.body as? [String: Any], let m = d["m"] as? String else { return }
         let a = d["a"] as? [Any] ?? []
         switch m {

@@ -1,0 +1,374 @@
+import Foundation
+import AVFoundation
+import WebKit
+
+// 아이폰 오디오 엔진으로 재생 (MineMusic iOS).
+// 화면(웹)은 오디오 요소 2개(A[0]·A[1]) 대신 같은 모양의 대리 객체(MMNative)를 조작하고, 여기서 실제 소리를 냄.
+//   곡(파일): 엔진에서 받아(127.0.0.1) 임시 파일 → AVAudioPlayerNode → 곡별 음량 보정(+증폭) → 5밴드 EQ → 리미터
+//   방송(HLS): AVPlayer
+// 백그라운드에서도 계속 남 (웹 오디오처럼 멈추지 않음).
+
+// JS 대리 객체: 화면보다 먼저 들어감
+let nativeAudioJS = """
+(function () {
+  const post = (o) => { try { webkit.messageHandlers.nm.postMessage(o); } catch (e) { } };
+  const voices = [], pend = {}; let seq = 0;
+  // 웹 화면이 백그라운드에서도 깨어 있게(다음 곡으로 넘어가게) 소리 없는 소리를 같이 틈. 잠금 화면 정보·버튼은 웹의 미디어 세션이 함
+  let keep = null, keepOurs = false;
+  const silent = () => {
+    const rate = 8000, n = rate * 2, b = new Uint8Array(44 + n), dv = new DataView(b.buffer);
+    const w = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
+    w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, rate, true); dv.setUint32(28, rate, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
+    b.fill(128, 44);
+    return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+  };
+  const keepSync = () => {
+    const on = voices.some(v => v && !v.paused);
+    if (on) {
+      if (!keep) {
+        keep = new Audio(silent()); keep.loop = true;
+        // 전화·다른 앱 등으로 아이폰이 멈추면 화면의 재생도 멈춤
+        keep.addEventListener('pause', () => { if (!keepOurs && voices.some(v => v && !v.paused)) { try { window.mmCmd ? mmCmd('pause') : voices.forEach(v => v && v.pause()); } catch (e) { } } });
+      }
+      if (keep.paused) keep.play().catch(() => { });
+    } else if (keep && !keep.paused) { keepOurs = true; keep.pause(); setTimeout(() => keepOurs = false, 0); }
+    try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) { }
+  };
+  class NA extends EventTarget {
+    constructor(i) {
+      super(); const self = this;
+      Object.assign(this, { i, isNative: true, _src: '', paused: true, ended: false, _t: 0, _at: 0, duration: NaN, _vol: 1, muted: false, readyState: 0, networkState: 0, error: null, preload: 'auto', playbackRate: 1, crossOrigin: null, loop: false, _buf: 0 });
+      this.buffered = { get length() { return self._buf > 0 ? 1 : 0; }, start() { return 0; }, end() { return self._buf; } };
+      this.seekable = { get length() { return isFinite(self.duration) && self.duration > 0 ? 1 : 0; }, start() { return 0; }, end() { return self.duration; } };
+    }
+    _fire(t) { const e = new Event(t); this.dispatchEvent(e); const h = this['on' + t]; if (typeof h === 'function') { try { h.call(this, e); } catch (x) { } } }
+    get src() { return this._src; }
+    set src(v) { this._load(v ? new URL(String(v), location.href).href : ''); }
+    get currentSrc() { return this._src; }
+    setAttribute(k, v) { if (k === 'src') this.src = v; }
+    getAttribute(k) { return k === 'src' ? this._src : null; }
+    removeAttribute(k) { if (k === 'src') this._load(''); }
+    _load(u) {
+      const was = !this.paused;
+      Object.assign(this, { _src: u, paused: true, ended: false, _t: 0, _at: 0, duration: NaN, readyState: 0, error: null, _buf: 0, networkState: u ? 2 : 0 });
+      post({ op: 'src', i: this.i, url: u });
+      this._fire(u ? 'loadstart' : 'emptied');
+      if (was) keepSync();
+    }
+    load() { if (!this._src) post({ op: 'src', i: this.i, url: '' }); }
+    play() {
+      if (!this._src) return Promise.reject(new DOMException('no source', 'NotSupportedError'));
+      if (this.paused) { this.paused = false; this.ended = false; this._at = performance.now(); post({ op: 'play', i: this.i }); this._fire('play'); keepSync(); }
+      return Promise.resolve();
+    }
+    pause() { if (!this.paused) { this._t = this.currentTime; this.paused = true; post({ op: 'pause', i: this.i }); this._fire('pause'); keepSync(); } }
+    get currentTime() {
+      if (this.paused || this.readyState < 3) return this._t;
+      const t = this._t + (performance.now() - this._at) / 1000;
+      return isFinite(this.duration) ? Math.min(t, this.duration) : t;
+    }
+    set currentTime(v) { v = Math.max(0, +v || 0); this._t = v; this._at = performance.now(); post({ op: 'seek', i: this.i, t: v }); this._fire('seeking'); }
+    get volume() { return this._vol; }
+    set volume(v) { this._vol = Math.max(0, Math.min(1, +v || 0)); post({ op: 'vol', i: this.i, v: this.muted ? 0 : this._vol }); this._fire('volumechange'); }
+    canPlayType() { return 'maybe'; }
+    fastSeek(t) { this.currentTime = t; }
+  }
+  setInterval(() => voices.forEach(v => { if (v && !v.paused && v.readyState >= 3) v._fire('timeupdate'); }), 250);
+  window.MMNative = {
+    make(i) { const a = new NA(i); voices[i] = a; return a; },
+    gain(i, db, smooth) { post({ op: 'gain', i: i, db: +db || 0 }); },
+    eq(g) { post({ op: 'eq', g: g.map(Number) }); },
+    measure(id) { return new Promise(res => { const k = ++seq; pend[k] = res; post({ op: 'measure', id: String(id), k: k }); setTimeout(() => { if (pend[k]) { delete pend[k]; res(null); } }, 90000); }); },
+    _measured(k, L) { const r = pend[k]; if (r) { delete pend[k]; r(L); } },
+    _ev(i, t, d) {
+      const a = voices[i]; if (!a) return; d = d || {};
+      if ('dur' in d) a.duration = d.dur;
+      if (d.live) a.duration = Infinity;
+      if ('t' in d) { a._t = d.t; a._at = performance.now(); }
+      if ('buf' in d) a._buf = d.buf;
+      if (t === 'loadedmetadata') { a.readyState = 1; a._fire('durationchange'); a._fire('loadedmetadata'); a.readyState = 4; a._fire('canplay'); a._fire('canplaythrough'); a._fire('progress'); return; }
+      if (t === 'playing') { a.readyState = 4; a._at = performance.now(); }
+      if (t === 'ended') { a.paused = true; a.ended = true; if (isFinite(a.duration)) a._t = a.duration; keepSync(); }
+      if (t === 'error') { a.error = { code: d.code || 4, message: d.msg || '' }; a.networkState = 3; a.paused = true; keepSync(); }
+      if (t === 'waiting') a.readyState = 2;
+      a._fire(t);
+    },
+  };
+})();
+"""
+
+final class NativeAudio: NSObject {
+    weak var web: WKWebView?
+    let engine = AVAudioEngine()
+    let submix = AVAudioMixerNode()
+    let eq = AVAudioUnitEQ(numberOfBands: 5)
+    let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
+        componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+    private(set) var voices: [Voice] = []
+    let session = URLSession(configuration: .ephemeral)
+
+    override init() {
+        super.init()
+        engine.attach(submix); engine.attach(eq); engine.attach(limiter)
+        // 화면의 EQ_BANDS 와 같음: 90 저음 선반 · 250 · 1000 · 3000 (Q 1) · 8000 고음 선반
+        let spec: [(AVAudioUnitEQFilterType, Float)] = [(.lowShelf, 90), (.parametric, 250), (.parametric, 1000), (.parametric, 3000), (.highShelf, 8000)]
+        for (k, b) in eq.bands.enumerated() {
+            b.filterType = spec[k].0; b.frequency = spec[k].1; b.gain = 0; b.bypass = false
+            if b.filterType == .parametric { b.bandwidth = 1.39 } // Q 1 ≈ 1.39옥타브
+        }
+        engine.connect(submix, to: eq, format: nil)
+        engine.connect(eq, to: limiter, format: nil)
+        engine.connect(limiter, to: engine.mainMixerNode, format: nil)
+        for i in 0..<2 { voices.append(Voice(i: i, owner: self)) }
+        NotificationCenter.default.addObserver(self, selector: #selector(cfgChange), name: .AVAudioEngineConfigurationChange, object: engine)
+        NotificationCenter.default.addObserver(self, selector: #selector(interrupt(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+    }
+
+    func ensureRunning() {
+        if engine.isRunning { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        engine.prepare()
+        try? engine.start()
+    }
+
+    @objc private func cfgChange() { // 이어폰을 바꾸는 등: 엔진이 멈춤 → 다시 켜고 재생 중이던 곡을 이어서
+        DispatchQueue.main.async {
+            self.ensureRunning()
+            self.voices.forEach { $0.resumeAfterRestart() }
+        }
+    }
+
+    @objc private func interrupt(_ n: Notification) {
+        guard let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: t) else { return }
+        if type == .ended { DispatchQueue.main.async { self.ensureRunning() } }
+    }
+
+    func emit(_ i: Int, _ ev: String, _ d: [String: Any] = [:]) {
+        let j = (try? JSONSerialization.data(withJSONObject: d)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        DispatchQueue.main.async { self.web?.evaluateJavaScript("window.MMNative && MMNative._ev(\(i), '\(ev)', \(j))", completionHandler: nil) }
+    }
+
+    func handle(_ d: [String: Any]) {
+        guard let op = d["op"] as? String else { return }
+        let i = (d["i"] as? Int) ?? 0
+        let v = (0..<voices.count).contains(i) ? voices[i] : nil
+        switch op {
+        case "src": v?.setSource(d["url"] as? String ?? "")
+        case "play": v?.play()
+        case "pause": v?.pause()
+        case "seek": v?.seek((d["t"] as? Double) ?? 0)
+        case "vol": v?.setVolume(Float((d["v"] as? Double) ?? 1))
+        case "gain": v?.gain.globalGain = Float(max(-24, min(24, (d["db"] as? Double) ?? 0)))
+        case "eq":
+            let g = (d["g"] as? [Double]) ?? []
+            for (k, b) in eq.bands.enumerated() { b.gain = Float(k < g.count ? g[k] : 0) } // 넘치는 건 뒤의 리미터가 막음
+        case "measure":
+            measure(id: d["id"] as? String ?? "", k: (d["k"] as? Int) ?? 0)
+        default: break
+        }
+    }
+
+    // ---- 음량 재기: 화면의 measure 와 같은 방식 (0.4초 묶음 RMS, 4칸 건너뛰기, -60dB 게이트 후 평균-10dB 게이트) ----
+    private func measure(id: String, k: Int) {
+        let reply: (String) -> Void = { s in DispatchQueue.main.async { self.web?.evaluateJavaScript("window.MMNative && MMNative._measured(\(k), \(s))", completionHandler: nil) } }
+        guard let u = URL(string: Engine.base.absoluteString + "stream?id=" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id)) else { return reply("null") }
+        session.downloadTask(with: u) { tmp, resp, _ in
+            guard let tmp, (resp as? HTTPURLResponse)?.statusCode == 200 else { return reply("null") }
+            let f = FileManager.default.temporaryDirectory.appendingPathComponent("mm-measure-\(k).m4a")
+            try? FileManager.default.removeItem(at: f)
+            guard (try? FileManager.default.moveItem(at: tmp, to: f)) != nil else { return reply("null") }
+            DispatchQueue.global(qos: .utility).async {
+                defer { try? FileManager.default.removeItem(at: f) }
+                guard let file = try? AVAudioFile(forReading: f) else { return reply("null") }
+                let fmt = file.processingFormat, ch = Int(fmt.channelCount)
+                let block = AVAudioFrameCount(fmt.sampleRate * 0.4)
+                guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: block) else { return reply("null") }
+                var blocks: [Double] = []
+                while file.framePosition < file.length {
+                    do { try file.read(into: buf, frameCount: block) } catch { break }
+                    let n = Int(buf.frameLength)
+                    guard n == Int(block), let data = buf.floatChannelData else { break }
+                    var sum = 0.0, cnt = 0
+                    var i = 0
+                    while i < n { for c in 0..<ch { let x = Double(data[c][i]); sum += x * x }; cnt += ch; i += 4 }
+                    blocks.append(sum / Double(max(1, cnt)))
+                }
+                let db = { (x: Double) in 10 * log10(x + 1e-12) }
+                let g1 = blocks.filter { db($0) > -60 }
+                if g1.isEmpty { return reply("'silent'") }
+                let m1 = g1.reduce(0, +) / Double(g1.count)
+                let g2 = g1.filter { db($0) > db(m1) - 10 }
+                let L = db(g2.reduce(0, +) / Double(max(1, g2.count)))
+                reply(String(format: "%.2f", L))
+            }
+        }.resume()
+    }
+}
+
+final class Voice {
+    let i: Int
+    unowned let owner: NativeAudio
+    let player = AVAudioPlayerNode()
+    let gain = AVAudioUnitEQ(numberOfBands: 0) // 곡별 음량 보정 (globalGain, 키우기도 됨)
+    var url = ""
+    var file: AVAudioFile?
+    var tmp: URL?
+    var segStart = 0.0          // 지금 예약한 구간의 시작(초)
+    var pausedAt = 0.0
+    var playing = false
+    var wantPlay = false
+    var gen = 0                 // 소스·구간이 바뀔 때마다 +1 (지난 완료 알림 무시)
+    var volume: Float = 1
+    var task: URLSessionDownloadTask?
+    // 방송(HLS)
+    var av: AVPlayer?
+    var avObs: Any?
+    var avStatus: NSKeyValueObservation?
+
+    init(i: Int, owner: NativeAudio) {
+        self.i = i; self.owner = owner
+        owner.engine.attach(player); owner.engine.attach(gain)
+        owner.engine.connect(player, to: gain, format: nil)
+        owner.engine.connect(gain, to: owner.submix, fromBus: 0, toBus: AVAudioNodeBus(i), format: nil)
+    }
+
+    private var sr: Double { file?.processingFormat.sampleRate ?? 44100 }
+    var duration: Double { guard let f = file else { return .nan }; return Double(f.length) / f.processingFormat.sampleRate }
+
+    var position: Double {
+        if let av { return av.currentTime().seconds.isFinite ? av.currentTime().seconds : 0 }
+        guard playing, let nt = player.lastRenderTime, let pt = player.playerTime(forNodeTime: nt) else { return pausedAt }
+        return min(duration.isNaN ? .greatestFiniteMagnitude : duration, segStart + Double(pt.sampleTime) / pt.sampleRate)
+    }
+
+    func setSource(_ u: String) {
+        gen += 1
+        task?.cancel(); task = nil
+        player.stop()
+        stopAV()
+        playing = false; wantPlay = false; segStart = 0; pausedAt = 0
+        file = nil
+        if let t = tmp { try? FileManager.default.removeItem(at: t); tmp = nil }
+        url = u
+        guard !u.isEmpty, let url = URL(string: u) else { return }
+        if url.path.hasSuffix(".m3u8") { return openAV(url) } // 방송
+        let g = gen
+        task = owner.session.downloadTask(with: url) { [weak self] loc, resp, err in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                guard g == self.gen else { return }
+                guard let loc, (resp as? HTTPURLResponse).map({ $0.statusCode == 200 || $0.statusCode == 206 }) == true else {
+                    return self.owner.emit(self.i, "error", ["code": 2, "msg": err?.localizedDescription ?? "받기 실패"])
+                }
+                let dst = FileManager.default.temporaryDirectory.appendingPathComponent("mm-voice-\(self.i)-\(g).\(Voice.ext(resp))")
+                try? FileManager.default.removeItem(at: dst)
+                do {
+                    try FileManager.default.moveItem(at: loc, to: dst)
+                    let f = try AVAudioFile(forReading: dst)
+                    self.tmp = dst; self.file = f
+                    // 파일 형식(표본 빈도·채널)에 맞춰 다시 연결 (뒤의 믹서가 맞춰 줌)
+                    self.owner.engine.disconnectNodeOutput(self.player)
+                    self.owner.engine.connect(self.player, to: self.gain, format: f.processingFormat)
+                    self.owner.emit(self.i, "loadedmetadata", ["dur": self.duration, "buf": self.duration, "t": self.pausedAt])
+                    if self.wantPlay { self.startAt(self.pausedAt) }
+                } catch {
+                    try? FileManager.default.removeItem(at: dst)
+                    self.owner.emit(self.i, "error", ["code": 4, "msg": "이 형식은 재생할 수 없어요"])
+                }
+            }
+        }
+        task?.resume()
+    }
+
+    // 파일 형식 힌트 (주소가 /stream 이라 확장자가 없음)
+    static func ext(_ r: URLResponse?) -> String {
+        let m = (r?.mimeType ?? "").lowercased()
+        let map = ["audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac", "audio/x-flac": "flac", "audio/wav": "wav", "audio/x-wav": "wav",
+                   "audio/aac": "aac", "audio/ogg": "ogg", "audio/opus": "ogg", "audio/aiff": "aif", "audio/x-aiff": "aif"]
+        if let e = map[m] { return e }
+        let e = ((r?.url?.path ?? "") as NSString).pathExtension.lowercased()
+        return ["mp3", "flac", "wav", "aac", "ogg", "oga", "opus", "aif", "aiff", "m4b"].contains(e) ? e : "m4a"
+    }
+
+    private func schedule(from t: Double) {
+        guard let f = file else { return }
+        gen += 1
+        let g = gen
+        player.stop()
+        let start = AVAudioFramePosition(max(0, min(t, duration)) * sr)
+        let left = f.length - start
+        segStart = Double(start) / sr
+        guard left > 0 else { return }
+        player.scheduleSegment(f, startingFrame: start, frameCount: AVAudioFrameCount(left), at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, g == self.gen, self.playing else { return }
+                self.playing = false; self.pausedAt = self.duration
+                self.owner.emit(self.i, "ended", ["t": self.duration])
+            }
+        }
+    }
+
+    private func startAt(_ t: Double) {
+        owner.ensureRunning()
+        schedule(from: t)
+        player.volume = volume
+        player.play()
+        playing = true; wantPlay = false
+        owner.emit(i, "playing", ["t": t])
+    }
+
+    func play() {
+        if let av { owner.ensureRunning(); av.play(); playing = true; owner.emit(i, "playing", ["t": position]); return }
+        guard file != nil else { wantPlay = true; return } // 아직 받는 중: 받으면 시작
+        if playing { return }
+        startAt(pausedAt)
+    }
+
+    func pause() {
+        wantPlay = false
+        if let av { av.pause(); playing = false; return }
+        guard playing else { return }
+        pausedAt = position
+        gen += 1 // 멈출 때의 완료 알림은 무시
+        player.stop()
+        playing = false
+    }
+
+    func seek(_ t: Double) {
+        if let av { av.seek(to: CMTime(seconds: t, preferredTimescale: 600)); owner.emit(i, "seeked", ["t": t]); return }
+        pausedAt = t
+        guard file != nil else { return }
+        if playing { schedule(from: t); player.play() }
+        owner.emit(i, "seeked", ["t": t])
+    }
+
+    func setVolume(_ v: Float) { volume = v; player.volume = v; av?.volume = v }
+
+    func resumeAfterRestart() {
+        guard playing, file != nil else { return }
+        let t = position
+        schedule(from: t); player.volume = volume; player.play()
+    }
+
+    // ---- 방송(HLS): AVPlayer ----
+    private func openAV(_ u: URL) {
+        let p = AVPlayer(url: u)
+        p.volume = volume
+        av = p
+        avStatus = p.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self, self.av === p else { return }
+                if item.status == .readyToPlay { self.owner.emit(self.i, "loadedmetadata", ["live": true, "t": 0]) }
+                if item.status == .failed { self.owner.emit(self.i, "error", ["code": 2, "msg": item.error?.localizedDescription ?? "방송을 열지 못했어요"]) }
+            }
+        }
+        if wantPlay { play() }
+    }
+
+    private func stopAV() {
+        if let p = av { p.pause(); p.replaceCurrentItem(with: nil) }
+        av = nil; avStatus = nil
+    }
+}

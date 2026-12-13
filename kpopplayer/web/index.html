@@ -724,7 +724,8 @@ let queue = {id: 'top100', title: '멜론 실시간 TOP 100', kind: 'chart'};
 let view = {id: 'top100', title: '', kind: 'chart', songs: []};
 let tab = 'top100', genreCode = 'GN0100', myList = [], genreList = [];
 let hist = [], queuedNext = null, curRes = null, stallTimer = null;
-const A = [new Audio(), new Audio()];
+// 아이폰 앱(MMNative): 소리는 아이폰 오디오 엔진이 냄 (백그라운드 재생 + 음량 보정·이퀄라이저). 화면은 같은 모양의 대리 객체로 조작
+const A = window.MMNative ? [MMNative.make(0), MMNative.make(1)] : [new Audio(), new Audio()];
 A.forEach(a => a.preload = 'auto');
 let ai = 0;            // 지금 재생 중인 오디오 요소
 let preId = null;      // 다른 요소에 미리 불러 둔 영상 ID
@@ -1320,6 +1321,7 @@ const gainCache = new Map();        // 영상 ID → 보정 dB
 const measuring = new Map();
 async function setupGraph(){
   if (graphOK) return true;
+  if (window.MMNative){ graphOK = true; applyEq(); return true; } // 아이폰 오디오 엔진이 보정·EQ·리미터를 함
   // 아이폰: 웹 오디오는 앱이 백그라운드로 가면 멈춤(소리를 거쳐 내보내므로 같이 멈춤) → 일반 재생으로 (백그라운드 재생이 먼저)
   if (window.MMiOS) return false;
   if (actx) return false;
@@ -1344,6 +1346,14 @@ function measure(id){
   if (gainCache.has(id)) return Promise.resolve(gainCache.get(id));
   if (measuring.has(id)) return measuring.get(id);
   const p = (async () => {
+    if (window.MMNative){ // 아이폰 오디오 엔진이 같은 방식(0.4초 RMS, 게이트)으로 잼 → L(dB) 또는 'silent'
+      const L = await MMNative.measure(id);
+      if (L == null) return null;
+      let gdb = L === 'silent' ? 0 : Math.max(-12, Math.min(8, LOUD_TARGET - L));
+      gdb = Math.round(gdb * 10) / 10;
+      fetch('/api/gain?id=' + id + '&db=' + gdb, {method: 'POST'}).catch(() => {});
+      return gdb;
+    }
     if (!actx) return null;
     const buf = await fetch('/stream?id=' + id).then(r => { if (!r.ok) throw new Error(); return r.arrayBuffer(); });
     const ab = await actx.decodeAudioData(buf);
@@ -1375,6 +1385,7 @@ function measure(id){
   return p;
 }
 function applyGain(idx, gdb, smooth){
+  if (window.MMNative){ MMNative.gain(idx, normOn && gdb != null ? gdb : 0, !!smooth); return; }
   const g = gnodes[idx]; if (!g || !actx) return;
   const lin = normOn && gdb != null ? Math.pow(10, gdb / 20) : 1;
   const now = actx.currentTime;
@@ -1904,6 +1915,7 @@ if ('mediaSession' in navigator){
    ⏯ 키를 누르면 바로 재생이 시작됩니다. (소리는 나지 않아요) */
 let mkPrimer = null;
 function primeMediaKeys(){
+  if (window.MMNative) return; // 아이폰 앱이 소리 없는 소리로 미디어 키를 잡아 둠
   if (mkPrimer || !('mediaSession' in navigator)) return;
   const rate = 8000, n = rate * 6, b = new Uint8Array(44 + n), dv = new DataView(b.buffer);
   const w = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
@@ -2315,6 +2327,7 @@ const EQ_PRESETS = {
 };
 let eqKey = 'flat';
 function applyEq(){
+  if (window.MMNative){ MMNative.eq((EQ_PRESETS[eqKey] || EQ_PRESETS.flat)[1]); return; }
   if (!eqNodes.length) return;
   const g = (EQ_PRESETS[eqKey] || EQ_PRESETS.flat)[1], now = actx.currentTime;
   eqNodes.forEach((n, i) => n.gain.setTargetAtTime(g[i], now, 0.08));
@@ -2326,7 +2339,7 @@ async function setEq(k, quiet){
   const b = $('bEq'); b.classList.toggle('eqon', eqKey !== 'flat'); b.textContent = eqKey === 'flat' ? 'EQ' : EQ_PRESETS[eqKey][0];
   b.title = '이퀄라이저: ' + EQ_PRESETS[eqKey][0];
   if (quiet) return;
-  if (eqKey !== 'flat' && window.MMiOS) toast('아이폰에서는 백그라운드 재생을 위해 이퀄라이저·음량 보정을 쓰지 않아요');
+  if (eqKey !== 'flat' && window.MMiOS && !window.MMNative) toast('아이폰에서는 백그라운드 재생을 위해 이퀄라이저·음량 보정을 쓰지 않아요');
   if (eqKey !== 'flat' && !graphOK && cur >= 0){ await setupGraph(); applyGain(ai, curRes ? gainCache.get(curRes.id) : null, false); }
   applyEq();
 }
@@ -2542,7 +2555,7 @@ function showStation(st){
 }
 function attachRadio(el, src){
   destroyHls();
-  if (window.Hls && Hls.isSupported()){
+  if (window.Hls && Hls.isSupported() && !el.isNative){ // 아이폰 오디오 엔진은 방송(HLS)을 직접 엶
     const h = hlsR = new Hls({liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 12, maxBufferLength: 30, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 4, fragLoadingMaxRetry: 4, enableWorker: true});
     h.on(Hls.Events.ERROR, (e, d) => {
       if (h !== hlsR) return;
