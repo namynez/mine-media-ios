@@ -46,6 +46,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
           v.webkitSetPresentationMode(v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
         },
         openUrl: (u) => post('open', [String(u || '')]),
+        scanQr: () => post('scanQr'),   // PC 로그인 가져오기 QR
         saveImage: (b64, name) => { post('saveImage', [String(b64 || ''), String(name || '')]); return 'ok:photos'; },
         quit: () => { },
       };
@@ -115,7 +116,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
 
     // alert·confirm·prompt
-    private var top: UIViewController? {
+    var top: UIViewController? {
         var c = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
         while let p = c?.presentedViewController { c = p }
         return c
@@ -182,6 +183,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         switch m {
         case "playing":
             UIApplication.shared.isIdleTimerDisabled = (a.first as? Bool) ?? false // 재생 중에는 화면이 꺼지지 않게
+        case "scanQr":
+            scanXferQr()
         case "copy":
             UIPasteboard.general.string = a.first as? String
         case "open":
