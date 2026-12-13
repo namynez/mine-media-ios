@@ -19,6 +19,7 @@ final class TDWebView: WKWebView {
 
 final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     let web: TDWebView
+    private var navObs: [NSKeyValueObservation] = []
 
     // 안드로이드 앱의 TDAndroid 와 같은 모양. 아이폰에서 아직 없는 기능(방송사 로그인·음성 검색·QR)은 넣지 않음 → 화면이 알아서 안내
     private static let bridgeJS = """
@@ -67,19 +68,23 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         web = TDWebView(frame: .zero, configuration: cfg)
         super.init()
         web.onShake = { [weak self] in self?.askShareLog() }
+        // 화면 이동(#/...)은 페이지 로드가 아니라서, 앞뒤 기록이 바뀔 때마다 위쪽 ← → 를 바로 갱신
+        navObs = [web.observe(\.canGoBack) { [weak self] _, _ in self?.updateNav() },
+                  web.observe(\.canGoForward) { [weak self] _, _ in self?.updateNav() },
+                  web.observe(\.url) { [weak self] _, _ in self?.updateNav() }]
         ucc.add(self, name: "td")
         web.isOpaque = false
         web.backgroundColor = .black
         web.scrollView.backgroundColor = .black
         web.scrollView.contentInsetAdjustmentBehavior = .never
-        web.allowsBackForwardNavigationGestures = true
+        web.allowsBackForwardNavigationGestures = false // 웹 화면이 직접 좌우 밀기로 앞뒤 이동 (두 번 가지 않게)
         web.navigationDelegate = self
         web.uiDelegate = self
         if #available(iOS 16.4, *) { web.isInspectable = true } // 맥 없이도 문제 볼 때를 위해 (사파리 웹 속성)
         web.loadHTMLString(Self.waitHTML("TubeDeck 준비 중…"), baseURL: nil)
         Engine.waitReady { [weak self] ok in
             guard let self else { return }
-            if ok { self.web.load(URLRequest(url: Engine.base)) }
+            if ok { self.web.evaluateJavaScript("location.replace(\(Engine.base.absoluteString.debugDescription))", completionHandler: nil) } // '준비 중' 화면을 기록에 남기지 않음
             else { self.web.loadHTMLString(Self.waitHTML("엔진을 시작하지 못했어요. 앱을 완전히 닫았다가 다시 열어 주세요."), baseURL: nil) }
         }
     }
@@ -90,8 +95,15 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
 
     // 앞·뒤로 갈 수 있는지 웹 화면에 알려 줌 (TDAndroid.nav)
     private func updateNav() {
-        let n = (web.canGoBack ? "b" : "") + (web.canGoForward ? "f" : "")
-        web.evaluateJavaScript("window.__tdNav=\(n.debugDescription)", completionHandler: nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let l = self.web.backForwardList
+            // 처음의 '준비 중' 화면으로는 돌아가지 않음 (엔진 화면만)
+            let b = l.backItem.map { $0.url.host == "127.0.0.1" } ?? false
+            let f = l.forwardItem != nil
+            let n = (b ? "b" : "") + (f ? "f" : "")
+            self.web.evaluateJavaScript("window.__tdNav=\(n.debugDescription);(function(n){var b=document.getElementById('back'),f=document.getElementById('fwd');if(b)b.classList.toggle('dis',n.indexOf('b')<0);if(f)f.classList.toggle('dis',n.indexOf('f')<0);})(window.__tdNav)", completionHandler: nil)
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { updateNav() }
