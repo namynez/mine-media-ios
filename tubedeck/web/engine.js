@@ -1,0 +1,397 @@
+'use strict';
+// ============ 재생 엔진 ============
+// 유튜브 DASH(mp4) 영상·소리 스트림을 MSE로 합쳐 재생한다.
+// - sidx(구간 색인)를 읽어 필요한 구간만 Range 요청 → 빠른 시작·자유로운 탐색
+// - 영상/소리가 한 MediaSource에 들어가므로 싱크가 어긋나지 않음
+// 실시간 방송은 hls.js, 둘 다 안 되면 360p 단일 파일로 재생
+
+const Engine = (() => {
+  const u32 = (b, o) => (b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]) >>> 0;
+  const u64 = (b, o) => u32(b, o) * 4294967296 + u32(b, o + 4);
+  const typ = (b, o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+
+  async function fetchRange(url, start, end, signal) {
+    const r = await fetch(url, { headers: { Range: `bytes=${start}-${end}` }, signal, cache: 'no-store' });
+    if (!r.ok) {
+      let msg = 'HTTP ' + r.status;
+      try { const j = await r.json(); if (j.error) msg = j.error; } catch (e) { }
+      const err = new Error(msg); err.status = r.status; throw err;
+    }
+    return new Uint8Array(await r.arrayBuffer());
+  }
+
+  class Track {
+    constructor(eng, kind, fmt) {
+      this.eng = eng; this.kind = kind; this.fmt = fmt;
+      this.url = `/v/${eng.id}/${fmt.id}`;
+      this.size = fmt.size;
+      this.segs = []; this.busy = false; this.ctrl = null; this.sb = null;
+      this.bytes = 0; this.ms = 0;
+    }
+    async loadIndex() {
+      let want = Math.min(this.size - 1, 98303);
+      let head = await fetchRange(this.url, 0, want, this.eng.abort.signal);
+      let o = 0, moovEnd = -1, sidxAt = -1, sidxSize = 0;
+      while (o + 8 <= head.length) {
+        let size = u32(head, o); const t = typ(head, o + 4); let hdr = 8;
+        if (size === 1) { size = u64(head, o + 8); hdr = 16; }
+        if (size === 0) size = this.size - o;
+        if (t === 'moov') moovEnd = o + size;
+        if (t === 'sidx') { sidxAt = o; sidxSize = size; break; }
+        if (t === 'moof' || t === 'mdat') break;
+        o += size;
+      }
+      if (moovEnd < 0 || sidxAt < 0) throw new Error('색인 없음');
+      if (sidxAt + sidxSize > head.length) {
+        const more = await fetchRange(this.url, head.length, sidxAt + sidxSize - 1, this.eng.abort.signal);
+        const nb = new Uint8Array(head.length + more.length); nb.set(head); nb.set(more, head.length); head = nb;
+      }
+      if (moovEnd > head.length) throw new Error('초기화 구간이 너무 큼');
+      this.init = head.slice(0, moovEnd);
+      // sidx
+      let p = sidxAt + 8;
+      const ver = head[p]; p += 4;
+      p += 4; // reference_ID
+      const scale = u32(head, p); p += 4;
+      let ept, first;
+      if (ver === 0) { ept = u32(head, p); first = u32(head, p + 4); p += 8; }
+      else { ept = u64(head, p); first = u64(head, p + 8); p += 16; }
+      p += 2;
+      const count = head[p] << 8 | head[p + 1]; p += 2;
+      let off = sidxAt + sidxSize + first, t = ept;
+      for (let i = 0; i < count; i++) {
+        const ref = u32(head, p), dur = u32(head, p + 4); p += 12;
+        const sz = ref & 0x7fffffff;
+        this.segs.push({ t0: t / scale, t1: (t + dur) / scale, o0: off, o1: off + sz - 1, st: 0, tries: 0, at: 0 });
+        off += sz; t += dur;
+      }
+      if (!this.segs.length) throw new Error('구간 없음');
+    }
+    end() { return this.segs.length ? this.segs[this.segs.length - 1].t1 : 0; }
+    covered(s) {
+      const b = this.sb.buffered, a = s.t0 + 0.2, z = Math.min(s.t1, this.eng.duration || s.t1) - 0.25;
+      for (let i = 0; i < b.length; i++) if (b.start(i) <= a && b.end(i) >= z) return true;
+      return false;
+    }
+    idxAt(t) {
+      const s = this.segs;
+      let lo = 0, hi = s.length - 1;
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (s[m].t0 <= t) lo = m; else hi = m - 1; }
+      return lo;
+    }
+    appendAsync(data) {
+      return new Promise((res, rej) => {
+        const sb = this.sb;
+        const done = () => { sb.removeEventListener('updateend', done); sb.removeEventListener('error', fail); res(); };
+        const fail = () => { sb.removeEventListener('updateend', done); sb.removeEventListener('error', fail); rej(new Error('append 오류')); };
+        sb.addEventListener('updateend', done); sb.addEventListener('error', fail);
+        try { sb.appendBuffer(data); } catch (e) { sb.removeEventListener('updateend', done); sb.removeEventListener('error', fail); rej(e); }
+      });
+    }
+    removeAsync(a, b) {
+      return new Promise((res) => {
+        const sb = this.sb;
+        if (b <= a) return res();
+        const done = () => { sb.removeEventListener('updateend', done); res(); };
+        sb.addEventListener('updateend', done);
+        try { sb.remove(a, b); } catch (e) { sb.removeEventListener('updateend', done); res(); }
+      });
+    }
+    async fill() {
+      const eng = this.eng, v = eng.video;
+      if (this.busy || eng.dead || !this.sb || this.sb.updating) return;
+      const t = v.currentTime, ahead = this.kind === 'audio' ? eng.ahead * 1.6 : eng.ahead;
+      const i0 = this.idxAt(t), now = performance.now();
+      let start = -1;
+      for (let i = i0; i < this.segs.length && this.segs[i].t0 < t + ahead; i++) {
+        const s = this.segs[i];
+        if (s.st === 2 && !this.covered(s) && now - s.at > 1500 && s.tries < 3) { s.st = 0; }
+        if (s.st === 0) { start = i; break; }
+      }
+      if (start < 0) { eng.maybeEnd(); return; }
+      // 이어진 구간을 묶어 한 번에 (최대 4MB / 6개)
+      let end = start;
+      while (end + 1 < this.segs.length && end - start < 5 && this.segs[end + 1].st === 0 &&
+        this.segs[end + 1].t0 < t + ahead && this.segs[end + 1].o1 - this.segs[start].o0 < 4e6) end++;
+      this.busy = true;
+      const segs = this.segs.slice(start, end + 1);
+      segs.forEach(s => s.st = 1);
+      const ctrl = new AbortController(); this.ctrl = ctrl;
+      const gen = eng.gen;
+      try {
+        const t0 = performance.now();
+        const data = await fetchRange(this.url, segs[0].o0, segs[segs.length - 1].o1, ctrl.signal);
+        this.ms += performance.now() - t0; this.bytes += data.length;
+        eng.netBytes += data.length; eng.netMs += performance.now() - t0;
+        if (eng.dead) return;
+        await this.evict();
+        try { await this.appendAsync(data); }
+        catch (e) {
+          if (e.name === 'QuotaExceededError') {
+            await this.evict(true);
+            await this.appendAsync(data);
+          } else throw e;
+        }
+        const at = performance.now();
+        segs.forEach(s => { s.st = 2; s.at = at; s.tries++; });
+        eng.errors = 0;
+      } catch (e) {
+        segs.forEach(s => { if (s.st === 1) s.st = 0; });
+        if (e.name !== 'AbortError' && !eng.dead && gen === eng.gen) {
+          eng.errors++;
+          console.warn('segment', this.kind, e);
+          if (eng.errors > 6) eng.fail(e.message || '영상 조각을 받지 못했습니다');
+          else await new Promise(r => setTimeout(r, 400 * eng.errors));
+        }
+      } finally {
+        this.busy = false; if (this.ctrl === ctrl) this.ctrl = null;
+        eng.pump();
+      }
+    }
+    async evict(hard) {
+      const v = this.eng.video, b = this.sb.buffered, t = v.currentTime;
+      if (!b.length) return;
+      const keepBehind = hard ? 4 : 25;
+      if (b.start(0) < t - keepBehind - 5) {
+        const z = t - keepBehind;
+        await this.removeAsync(0, z);
+        this.segs.forEach(s => { if (s.t1 <= z && s.st === 2) s.st = 0; });
+      }
+      if (hard) {
+        const far = t + this.eng.ahead * 0.6;
+        await this.removeAsync(far, Infinity);
+        this.segs.forEach(s => { if (s.t0 >= far && s.st === 2) s.st = 0; });
+      }
+    }
+    abortFetch() { if (this.ctrl) { this.ctrl.abort(); this.ctrl = null; } }
+  }
+
+  class Dash {
+    constructor(video, opts) {
+      this.video = video; this.id = opts.id; this.duration = opts.duration || 0;
+      this.ahead = opts.ahead || 45; this.onFail = opts.onFail || (() => { });
+      this.abort = new AbortController(); this.dead = false; this.gen = 0; this.errors = 0;
+      this.netBytes = 0; this.netMs = 0;
+      this.vt = new Track(this, 'video', opts.video);
+      this.at = opts.audio ? new Track(this, 'audio', opts.audio) : null;
+      this.tracks = [this.vt, this.at].filter(Boolean);
+      this._onSeek = () => { this.gen++; this.tracks.forEach(t => { t.abortFetch(); t.segs.forEach(s => s.tries = 0); }); this.pump(); };
+      this._tick = setInterval(() => this.pump(), 500);
+    }
+    async start(t) {
+      await Promise.all(this.tracks.map(tr => tr.loadIndex()));
+      if (this.dead) return;
+      // 아이폰(iOS 17.1+)은 MediaSource 대신 ManagedMediaSource 만 있음. PC·안드로이드는 그대로 MediaSource
+      const managed = !window.MediaSource && !!window.ManagedMediaSource;
+      if (managed) this.video.disableRemotePlayback = true; // ManagedMediaSource 는 AirPlay 대체 소스가 없으면 이걸 꺼야 열림
+      const ms = this.ms = new (window.MediaSource || window.ManagedMediaSource)();
+      this.url = URL.createObjectURL(ms);
+      this.video.src = this.url;
+      await new Promise((res, rej) => {
+        ms.addEventListener('sourceopen', res, { once: true });
+        setTimeout(() => rej(new Error('MediaSource 열기 실패')), 8000);
+      });
+      if (this.dead) return;
+      const dur = Math.max(...this.tracks.map(tr => tr.end()));
+      this.duration = dur || this.duration;
+      try { ms.duration = this.duration; } catch (e) { }
+      // SourceBuffer는 데이터를 넣기 전에 모두 만들어야 함
+      for (const tr of this.tracks) { tr.sb = ms.addSourceBuffer(tr.fmt.mime); tr.sb.mode = 'segments'; }
+      await Promise.all(this.tracks.map(tr => tr.appendAsync(tr.init)));
+      if (t > 0) this.video.currentTime = Math.min(t, this.duration - 1);
+      this.video.addEventListener('seeking', this._onSeek);
+      this.pump();
+    }
+    pump() {
+      if (this.dead || !this.ms || this.ms.readyState === 'closed') return;
+      for (const tr of this.tracks) if (tr.sb) tr.fill();
+    }
+    maybeEnd() {
+      if (this.ms.readyState !== 'open') return;
+      const t = this.video.currentTime;
+      if (this.tracks.some(tr => !tr.sb || tr.sb.updating || tr.busy || tr.segs.some(s => s.t1 > t + 0.5 && s.st !== 2))) return;
+      try { this.ms.endOfStream(); } catch (e) { }
+    }
+    bufferedAhead() {
+      const v = this.video, b = v.buffered, t = v.currentTime;
+      for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.3 && b.end(i) >= t) return b.end(i) - t;
+      return 0;
+    }
+    kbps() { return this.netMs > 0 ? this.netBytes * 8 / this.netMs : 0; }
+    fail(msg) { if (this.dead) return; this.onFail(msg); }
+    destroy() {
+      this.dead = true; this.abort.abort(); clearInterval(this._tick);
+      this.tracks.forEach(t => t.abortFetch());
+      this.video.removeEventListener('seeking', this._onSeek);
+      try { if (this.ms && this.ms.readyState === 'open') this.ms.endOfStream(); } catch (e) { }
+      if (this.url) URL.revokeObjectURL(this.url);
+    }
+  }
+
+  // ---- 화질 고르기 ----
+  const support = {};
+  function supported(mime) {
+    const MSC = window.MediaSource || window.ManagedMediaSource; // 아이폰은 ManagedMediaSource
+    if (!(mime in support)) support[mime] = !!(MSC && MSC.isTypeSupported(mime));
+    return support[mime];
+  }
+  function usable(info, codecPref) {
+    let v = (info.video || []).filter(f => supported(f.mime));
+    if (codecPref === 'avc1') { const a = v.filter(f => f.codec === 'avc1'); if (a.length) v = v.filter(f => f.codec === 'avc1' || (f.h > Math.max(...a.map(x => x.h)))); }
+    // 같은 화질(높이·fps·HDR)은 하나만: avc1 우선(1080 이하), 그 이상은 av01→vp09
+    const seen = new Map();
+    for (const f of v) {
+      const key = Math.min(f.h, f.w || f.h) + '/' + (f.fps > 30 ? 60 : 30) + '/' + (f.hdr ? 1 : 0);
+      if (!seen.has(key)) seen.set(key, f);
+      else if (codecPref === 'av01' && f.codec === 'av01' && seen.get(key).codec !== 'av01') seen.set(key, f);
+    }
+    return [...seen.values()].filter(f => !f.hdr || window.matchMedia('(dynamic-range: high)').matches);
+  }
+  function shortSide(f) { return Math.min(f.h, f.w || f.h); }
+  // pref: 'auto' 또는 숫자(높이). auto는 화면 크기에 맞춤(cap: 상한)
+  function pick(list, pref, boxH, cap) {
+    if (!list.length) return null;
+    let L = [...list].sort((a, b) => shortSide(a) - shortSide(b) || (a.fps || 0) - (b.fps || 0));
+    if (cap && cap !== 'auto') { const c = L.filter(f => shortSide(f) <= +cap); if (c.length) L = c; }
+    if (pref && pref !== 'auto') {
+      const le = L.filter(f => shortSide(f) <= +pref);
+      return le.length ? le.filter(f => shortSide(f) === shortSide(le[le.length - 1])).pop() : L[0];
+    }
+    // 자동: 화면에 필요한 해상도 이상 중 가장 작은 것 (모자라면 가장 큰 것)
+    const need = (boxH || 720) * Math.min(window.devicePixelRatio || 1, 2) * 0.9;
+    const up = L.filter(f => shortSide(f) >= need);
+    if (!up.length) return L.filter(f => shortSide(f) === shortSide(L[L.length - 1])).pop();
+    const h = shortSide(up[0]);
+    // 같은 높이에서는 fps 높은 것
+    return up.filter(f => shortSide(f) === h).pop();
+  }
+
+  let hlsLoading = null;
+  function loadHls() {
+    if (window.Hls) return Promise.resolve();
+    if (!hlsLoading) hlsLoading = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = '/hls.min.js';
+      s.onload = res; s.onerror = () => { hlsLoading = null; rej(new Error('hls.js 로드 실패')); };
+      document.head.appendChild(s);
+    });
+    return hlsLoading;
+  }
+  // HLS: 실시간 방송, 그리고 바로 시작할 수 있는 일반 영상(유튜브 HLS)
+  class HlsEng {
+    constructor(video, url, onFail, opt = {}) { this.video = video; this.url = url; this.onFail = onFail; this.opt = opt; this.isHls = true; }
+    async start() {
+      await loadHls();
+      const live = !!this.opt.live;
+      const quick = !!this.opt.quick && !live; // 미리보기: 낮은 화질로 바로 시작, 조금만 받아 둠
+      // 안드로이드: 재생 중 해상도가 바뀌면 화면이 멈춘 큰 화면 + 왼쪽 위 작은 화면(또는 일부 확대)으로 깨짐
+      // → 화질을 하나로 고정하고, 바꿀 때는 처음부터 새로 붙임
+      const lock = this.lock = !!window.TDAndroid && !this.opt.tile;
+      const h = this.hls = new Hls({
+        startPosition: this.opt.start > 0 ? this.opt.start : -1, autoStartLoad: !quick && !lock,
+        capLevelToPlayerSize: !this.opt.fixed && !lock, maxBufferLength: live ? 30 : quick ? 12 : (this.opt.tile ? 25 : 50), maxMaxBufferLength: quick ? 30 : 120,
+        backBufferLength: 40, liveSyncDurationCount: 3, enableWorker: true, abrEwmaDefaultEstimate: 4000000,
+        fragLoadingMaxRetry: 4, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 3,
+      });
+      this.retries = 0;
+      h.on(Hls.Events.ERROR, (e, d) => {
+        if (lock && !d.fatal && d.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) this.stalled();
+        if (!d.fatal) return;
+        if (d.type === Hls.ErrorTypes.NETWORK_ERROR && ++this.retries < 4) { setTimeout(() => this.hls && this.hls.startLoad(), 800 * this.retries); }
+        else if (d.type === Hls.ErrorTypes.MEDIA_ERROR && ++this.retries < 4) h.recoverMediaError();
+        else this.onFail(live ? '방송을 불러오지 못했습니다' : '영상을 불러오지 못했습니다 (' + d.details + ')');
+      });
+      h.on(Hls.Events.FRAG_LOADED, (e, d) => { const st = d.frag && d.frag.stats; if (st && st.loading) { this.bytes = (this.bytes || 0) + st.total; this.ms = (this.ms || 0) + (st.loading.end - st.loading.start); } });
+      h.on(Hls.Events.LEVEL_SWITCHED, () => this.opt.onLevel && this.opt.onLevel());
+      if (lock) this.watchResize();
+      h.loadSource(this.url); h.attachMedia(this.video);
+      await new Promise((res, rej) => {
+        h.once(Hls.Events.MANIFEST_PARSED, res);
+        setTimeout(() => rej(new Error('재생목록을 받지 못했습니다')), 20000);
+      });
+      this.levels = h.levels.map((l, i) => ({ id: i, h: Math.min(l.height, l.width || l.height), w: l.width, fps: l.frameRate, codec: (l.videoCodec || '').split('.')[0], kbps: l.bitrate / 1000 }));
+      if (lock) {
+        const want = this.forcedH > 0 ? this.forcedH : quick ? 360 : (this.opt.cap && this.opt.cap !== 'auto' ? +this.opt.cap : (this.autoH || 720));
+        const i = this.levelFor(want);
+        this.lvl = i; h.startLevel = i; h.loadLevel = i;
+        h.startLoad(this.opt.start > 0 ? this.opt.start : -1);
+        return;
+      }
+      if (this.opt.cap && this.opt.cap !== 'auto') {
+        let best = -1; this.levels.forEach((l, i) => { if (l.h <= +this.opt.cap) best = i; });
+        if (best >= 0) h.autoLevelCapping = best;
+      }
+      if (quick) {
+        // 첫 조각은 360p 이하로 작게 받아 빨리 띄우고, 그다음은 속도에 맞춰 (최대 cap까지)
+        let lo = 0; this.levels.forEach((l, i) => { if (l.h <= 360 && l.h >= this.levels[lo].h) lo = i; });
+        h.startLevel = lo; h.nextLoadLevel = lo;
+        h.startLoad(this.opt.start > 0 ? this.opt.start : -1);
+      }
+    }
+    // 높이 want 이하에서 가장 좋은 것 (같은 높이면 fps 높은 것), 없으면 가장 낮은 것
+    levelFor(want) {
+      const L = this.levels; let best = -1;
+      L.forEach((l, i) => { if (l.h <= want && (best < 0 || l.h > L[best].h || (l.h === L[best].h && (l.fps || 0) > (L[best].fps || 0)))) best = i; });
+      if (best < 0) best = L.reduce((a, l, i) => (a < 0 || l.h < L[a].h ? i : a), -1);
+      return Math.max(0, best);
+    }
+    // 화질을 바꿀 때: 같은 자리에서 새로 붙여서 해상도 전환이 화면에 섞이지 않게
+    async reload() {
+      const v = this.video, playing = !v.paused, rate = v.playbackRate, muted = v.muted, vol = v.volume;
+      this.opt.start = this.opt.live ? -1 : v.currentTime;
+      this.opt.quick = false;
+      if (this.hls) this.hls.destroy(); this.hls = null;
+      v.removeAttribute('src'); try { v.load(); } catch (e) { }
+      await this.start();
+      v.playbackRate = rate; v.muted = muted; v.volume = vol;
+      if (playing) v.play().catch(() => { });
+      this.opt.onLevel && this.opt.onLevel();
+    }
+    // 자동 화질에서 자꾸 멈추면 한 단계 낮춰 새로 붙임
+    stalled() {
+      if (this.forcedH > 0 || this.busy) return;
+      const now = Date.now(); this.stalls = (this.stalls || []).filter(t => now - t < 30000); this.stalls.push(now);
+      if (this.stalls.length < 3) return;
+      const cur = this.levels[this.lvl]; if (!cur) return;
+      const lower = this.levels.filter(l => l.h < cur.h).reduce((a, l) => (!a || l.h > a.h ? l : a), null);
+      if (!lower) return;
+      this.stalls = []; this.autoH = lower.h; this.busy = true;
+      this.reload().finally(() => { this.busy = false; });
+    }
+    // 그래도 크기가 바뀌면 영상 층을 한 번 새로 그리게 함
+    watchResize() {
+      const v = this.video; if (v._tdRz) return; v._tdRz = 1;
+      let last = '';
+      v.addEventListener('emptied', () => { last = ''; });
+      v.addEventListener('resize', () => {
+        const k = v.videoWidth + 'x' + v.videoHeight;
+        if (last && k !== last && v.videoWidth) { const d = v.style.display; v.style.display = 'none'; void v.offsetWidth; requestAnimationFrame(() => { v.style.display = d; }); }
+        last = k;
+      });
+    }
+    setLevel(i) {
+      if (!this.hls) return;
+      if (!this.lock) { this.hls.currentLevel = i; return; }
+      const want = i >= 0 && this.levels[i] ? this.levels[i].h : 0;
+      if (i >= 0 && i === this.lvl) { this.forcedH = want; return; }
+      if (i < 0 && !(this.forcedH > 0)) return;
+      this.forcedH = want; this.stalls = [];
+      return this.reload();
+    }
+    auto() { return !this.hls || (this.lock ? !(this.forcedH > 0) : this.hls.autoLevelEnabled); }
+    current() { if (!this.hls) return null; const i = this.hls.currentLevel >= 0 ? this.hls.currentLevel : this.hls.loadLevel; return this.levels[i] || null; }
+    get duration() { return this.video.duration; }
+    destroy() { if (this.hls) this.hls.destroy(); this.hls = null; }
+    bufferedAhead() { const v = this.video, b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + .3 && b.end(i) >= v.currentTime) return b.end(i) - v.currentTime; return 0; }
+    kbps() { return this.ms ? this.bytes * 8 / this.ms : (this.hls ? this.hls.bandwidthEstimate / 1000 : 0); }
+  }
+
+  class Progressive {
+    constructor(video, url, t) { this.video = video; this.url = url; this.t = t; }
+    async start() { this.video.src = this.url; if (this.t) this.video.currentTime = this.t; }
+    destroy() { }
+    bufferedAhead() { const v = this.video, b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + .3 && b.end(i) >= v.currentTime) return b.end(i) - v.currentTime; return 0; }
+    kbps() { return 0; }
+  }
+
+  return { Dash, HlsEng, Progressive, usable, pick, supported, shortSide, preload: () => loadHls().catch(() => { }) };
+})();

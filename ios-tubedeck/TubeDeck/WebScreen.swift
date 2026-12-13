@@ -1,0 +1,162 @@
+import SwiftUI
+import WebKit
+import UIKit
+
+struct WebScreen: UIViewRepresentable {
+    func makeCoordinator() -> WebController { WebController() }
+    func makeUIView(context: Context) -> WKWebView { context.coordinator.web }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+/// 웹 화면과 앱 사이. 웹 화면은 안드로이드 앱과 같은 이름(window.TDAndroid)으로 앱 기능을 부름 → 여기서 iOS 방식으로
+final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    let web: WKWebView
+
+    // 안드로이드 앱의 TDAndroid 와 같은 모양. 아이폰에서 아직 없는 기능(방송사 로그인·음성 검색·QR)은 넣지 않음 → 화면이 알아서 안내
+    private static let bridgeJS = """
+    (function () {
+      if (window.TDAndroid) return;
+      const post = (m, a) => { try { webkit.messageHandlers.td.postMessage({ m: m, a: a || [] }); } catch (e) { } };
+      const curVideo = () => {
+        const vs = [...document.querySelectorAll('video')];
+        return vs.find(v => !v.paused && !v.ended) || vs.find(v => v.videoWidth) || null;
+      };
+      window.TDAndroid = {
+        playing: (on, t) => post('playing', [!!on, String(t || '')]),
+        copy: (t) => post('copy', [String(t || '')]),
+        netType: () => window.__tdNet || 'wifi',
+        nav: () => window.__tdNav || '',
+        media: () => { },          // 잠금 화면 정보는 웹의 미디어 세션(navigator.mediaSession)이 함
+        share: (t, u) => post('share', [String(t || ''), String(u || '')]),
+        tvLogout: () => { },
+        videoSize: () => { },
+        setAutoPip: () => { },
+        pip: () => {               // 아이폰 작은 창(PIP)
+          const v = curVideo();
+          if (!v || !v.webkitSupportsPresentationMode || !v.webkitSupportsPresentationMode('picture-in-picture')) throw new Error('no pip');
+          v.webkitSetPresentationMode(v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
+        },
+        openUrl: (u) => post('open', [String(u || '')]),
+        saveImage: (b64, name) => { post('saveImage', [String(b64 || ''), String(name || '')]); return 'ok:photos'; },
+        quit: () => { },
+      };
+    })();
+    """
+
+    override init() {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.allowsPictureInPictureMediaPlayback = true
+        cfg.allowsAirPlayForMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.websiteDataStore = .default() // 설정·기록은 앱 안에만 (localStorage)
+        let ucc = WKUserContentController()
+        ucc.addUserScript(WKUserScript(source: WebController.bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        cfg.userContentController = ucc
+        web = WKWebView(frame: .zero, configuration: cfg)
+        super.init()
+        ucc.add(self, name: "td")
+        web.isOpaque = false
+        web.backgroundColor = .black
+        web.scrollView.backgroundColor = .black
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.allowsBackForwardNavigationGestures = true
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        if #available(iOS 16.4, *) { web.isInspectable = true } // 맥 없이도 문제 볼 때를 위해 (사파리 웹 속성)
+        web.loadHTMLString(Self.waitHTML("TubeDeck 준비 중…"), baseURL: nil)
+        Engine.waitReady { [weak self] ok in
+            guard let self else { return }
+            if ok { self.web.load(URLRequest(url: Engine.base)) }
+            else { self.web.loadHTMLString(Self.waitHTML("엔진을 시작하지 못했어요. 앱을 완전히 닫았다가 다시 열어 주세요."), baseURL: nil) }
+        }
+    }
+
+    static func waitHTML(_ msg: String) -> String {
+        "<html><head><meta name=viewport content='width=device-width'></head><body style='background:#000;color:#aaa;font:16px -apple-system;display:flex;align-items:center;justify-content:center;height:90vh'>\(msg)</body></html>"
+    }
+
+    // 앞·뒤로 갈 수 있는지 웹 화면에 알려 줌 (TDAndroid.nav)
+    private func updateNav() {
+        let n = (web.canGoBack ? "b" : "") + (web.canGoForward ? "f" : "")
+        web.evaluateJavaScript("window.__tdNav=\(n.debugDescription)", completionHandler: nil)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { updateNav() }
+
+    // 127.0.0.1(엔진) 밖의 주소는 사파리·유튜브 앱으로
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let u = action.request.url else { return decisionHandler(.allow) }
+        let local = u.host == "127.0.0.1" || u.host == "localhost" || u.scheme == "about" || u.scheme == "blob" || u.scheme == "data"
+        if !local && action.targetFrame?.isMainFrame != false && (u.scheme == "http" || u.scheme == "https") {
+            UIApplication.shared.open(u)
+            return decisionHandler(.cancel)
+        }
+        decisionHandler(.allow)
+    }
+
+    // window.open
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let u = action.request.url { if u.host == "127.0.0.1" { webView.load(action.request) } else { UIApplication.shared.open(u) } }
+        return nil
+    }
+
+    // 엔진이 멈췄으면(아이폰이 오래 쉬게 한 뒤 등) 다시 띄울 수 없어서 안내
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+
+    // alert·confirm·prompt
+    private var top: UIViewController? {
+        var c = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
+        while let p = c?.presentedViewController { c = p }
+        return c
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler() })
+        if let t = top { t.present(a, animated: true) } else { completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let a = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "취소", style: .cancel) { _ in completionHandler(false) })
+        a.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler(true) })
+        if let t = top { t.present(a, animated: true) } else { completionHandler(false) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let a = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        a.addTextField { $0.text = defaultText }
+        a.addAction(UIAlertAction(title: "취소", style: .cancel) { _ in completionHandler(nil) })
+        a.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler(a.textFields?.first?.text) })
+        if let t = top { t.present(a, animated: true) } else { completionHandler(nil) }
+    }
+
+    // window.TDAndroid → 앱
+    func userContentController(_ ucc: WKUserContentController, didReceive msg: WKScriptMessage) {
+        guard let d = msg.body as? [String: Any], let m = d["m"] as? String else { return }
+        let a = d["a"] as? [Any] ?? []
+        switch m {
+        case "playing":
+            UIApplication.shared.isIdleTimerDisabled = (a.first as? Bool) ?? false // 재생 중에는 화면이 꺼지지 않게
+        case "copy":
+            UIPasteboard.general.string = a.first as? String
+        case "open":
+            if let s = a.first as? String, let u = URL(string: s) { UIApplication.shared.open(u) }
+        case "share":
+            let title = a.first as? String ?? "", url = a.count > 1 ? a[1] as? String ?? "" : ""
+            var items: [Any] = []
+            if let u = URL(string: url) { items.append(u) } else if !title.isEmpty { items.append(title) }
+            guard !items.isEmpty, let t = top else { return }
+            let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            vc.popoverPresentationController?.sourceView = web // 아이패드
+            vc.popoverPresentationController?.sourceRect = CGRect(x: web.bounds.midX, y: web.bounds.midY, width: 1, height: 1)
+            t.present(vc, animated: true)
+        case "saveImage":
+            if let b = a.first as? String, let data = Data(base64Encoded: b), let img = UIImage(data: data) {
+                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil) // 사진 앱에 저장 (처음 한 번 허락)
+            }
+        default: break
+        }
+    }
+}

@@ -1,0 +1,6 @@
+ios-tubedeck/build/
+ios-tubedeck/out/
+ios-tubedeck/Payload/
+ios-tubedeck/*.ipa
+ios-tubedeck/*.xcodeproj/
+ios-tubedeck/TubeDeck/Info.plist

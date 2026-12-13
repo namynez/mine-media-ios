@@ -1,0 +1,1229 @@
+// 블루투스 이어폰·자동차(AVRCP)·키보드 미디어 키의 재생/멈춤
+// 이어폰이 상태를 잘못 알고 '멈춤'만 계속 보내는 경우: 멈춘 상태에서 '멈춤'이 또 오면 다시 누른 것으로 보고 재생
+const mediaRc = { last: '', at: 0 };
+function mediaBtn(a, p) {
+  const v = p.v, paused = v.paused || v.ended;
+  const again = mediaRc.last === 'pause' && Date.now() - mediaRc.at < 30 * 60e3;
+  mediaRc.last = a; mediaRc.at = Date.now();
+  let m;
+  if (a === 'play') { if (paused) { p.play(); m = '재생'; } else m = '재생 (이미 재생 중 → 그대로)'; }
+  else if (!paused) { p.pause(); m = '멈춤'; }
+  else if (again) { mediaRc.last = 'play'; p.play(); m = '멈춤 (이미 멈춤 → 다시 누른 것으로 보고 재생)'; }
+  else m = '멈춤 (이미 멈춤)';
+  try { fetch('/api/log', { method: 'POST', body: '미디어 버튼: ' + m }); } catch (e) { }
+}
+'use strict';
+// ============ 플레이어 (조작 화면 + 엔진 연결) ============
+// mode 'main' : 영상 보기 화면·미니 플레이어용 전체 조작
+// mode 'tile' : 멀티뷰 칸용 간단한 조작
+
+const fmtTime = (s) => {
+  if (!isFinite(s) || s < 0) s = 0;
+  s = Math.floor(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
+};
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3];
+const SB_NAMES = { sponsor: '협찬', selfpromo: '자기 홍보', interaction: '구독·좋아요 요청', intro: '인트로', outro: '아웃트로', preview: '미리보기', music_offtopic: '음악 아닌 부분', filler: '잡담' };
+
+class Player {
+  constructor(opts = {}) {
+    this.o = opts;
+    this.mode = opts.mode || 'main';
+    this.el = document.createElement('div');
+    this.el.className = 'pl paused' + (this.mode === 'tile' ? ' tile' : '');
+    this.el.tabIndex = -1;
+    this.el.innerHTML = `
+      <video playsinline preload="auto"></video>
+      <div class="poster"></div>
+      <div class="aoLabel">${ic('volHigh')}<span>소리만 듣는 중</span><button class="btn sm aoBack">영상 보기</button></div>
+      <div class="topShade"></div><div class="shade"></div>
+      <div class="ttlBar"></div>
+      <div class="center"><div class="spin"></div><div class="flash"></div></div>
+      <div class="bigplay"><div>${ic('play')}</div></div>
+      <div class="spdHold">2x${ic('fastfwd')}</div>
+      ${this.mode === 'main' ? `<div class="mctr"><button class="mc m-prev" title="이전">${ic('prev')}</button><button class="mc m-play big" title="재생/멈춤">${ic('play')}</button><button class="mc m-next" title="다음">${ic('next')}</button></div>` : ''}
+      <div class="toastIn"></div>
+      <button class="btn white sm skipBtn">${ic('skip')}<span></span></button>
+      <div class="statsBox"><button class="stX" title="재생 정보 닫기">${ic('close')}</button><pre class="stT"></pre></div>
+      <div class="nextOv"></div>
+      ${this.mode === 'main' ? '<div class="endOv"></div>' : ''}
+      <div class="err"><div>${ic('error')}</div><div class="em"></div><div class="ea"></div></div>
+      <div class="ctrl">
+        <div class="prog2"><div class="rail"><div class="buf"></div><div class="hoverbar"></div><div class="segs"></div><div class="played"></div><div class="gaps"></div></div><div class="knob"></div><div class="ptip"></div></div>
+        <div class="crow">
+          ${this.mode === 'main' && opts.onPrev ? `<button class="cb small b-prev" title="이전 영상 (Shift+P)">${ic('prev')}</button>` : ''}
+          <button class="cb b-play" title="재생 (k)">${ic('play')}</button>
+          ${this.mode === 'main' ? `<button class="cb small b-next" title="다음 영상 (Shift+N)">${ic('next')}</button>` : ''}
+          <div class="vol"><button class="cb small b-mute" title="음소거 (m)">${ic('volHigh')}</button><input type="range" min="0" max="1" step="0.02" class="volr"></div>
+          <div class="time"><span class="tc">0:00</span><span class="td"></span></div>
+          <div class="liveBadge" style="display:none"><i></i>실시간</div>
+          <div class="chapName"></div>
+          <div class="cflex"></div>
+          ${this.mode === 'main' ? `<button class="cb small b-cc" title="자막 (c)">${ic('cc')}</button>` : ''}
+          <button class="cb small b-set" title="설정">${ic('settings')}<span class="q" style="display:none"></span></button>
+          ${this.mode === 'main' ? `<button class="cb small b-deck" title="멀티뷰에 추가">${ic('deck')}</button>` : ''}
+          ${this.mode === 'main' ? `<button class="cb small b-pip" title="PIP 작은 창">${ic('pip')}</button><button class="cb small b-theater" title="극장 모드 (t)">${ic('theater')}</button>` : ''}
+          <button class="cb small b-fs" title="전체 화면 (f)">${ic('fullscreen')}</button>
+        </div>
+      </div>`;
+    const $ = (s) => this.el.querySelector(s);
+    this.v = $('video'); this.$ = $;
+    this.v.volume = this.mode === 'tile' ? 1 : (S.volume ?? 0.8);
+    this.v.playbackRate = 1;
+    this.chapters = []; this.sponsor = []; this.skipped = new Set();
+    this.stalls = [];
+    this.bindUI();
+  }
+
+  // ---------- 불러오기 ----------
+  async load(meta, opt = {}) {
+    this.stop();
+    this.ab = null; this.forceOnline = false;
+    { const sb = this.$('.statsBox'); if (sb && sb.classList.contains('on')) this.toggleStats(); } // 새 영상을 열면 재생 정보는 닫음
+    this.meta = meta; this.info = null; this.lv = {}; this.forceDash = false; this.sb = null; this._sbPre = null; this.chapters = []; this.sponsor = []; this.skipped = new Set();
+    if (this.netHolding) { this.netHolding = false; clearTimeout(this.netHoldT); this.$('.toastIn').classList.remove('on'); }
+    this.loadSeq = (this.loadSeq || 0) + 1; const seq = this.loadSeq;
+    this.el.classList.add('loading'); this.el.classList.remove('needplay');
+    this.hideErr(); this.hideNext(); this.hideEnd();
+    const poster = this.$('.poster');
+    poster.style.backgroundImage = meta.thumb ? `url("${meta.thumb}")` : '';
+    poster.classList.remove('off');
+    this.$('.ttlBar').textContent = meta.title || '';
+    this.$('.chapName').textContent = '';
+    this.renderRail();
+    const slowTip = setTimeout(() => { if (seq === this.loadSeq && !this.info) this.toastIn('영상 주소를 확인하는 중…', 4000); }, 1800);
+    let info;
+    try {
+      info = await API.get('/api/play?id=' + meta.id);
+    } catch (e) {
+      clearTimeout(slowTip);
+      if (seq !== this.loadSeq) return;
+      if (e.data && e.data.members) { this.showMembers(e.data.members, meta.id); return; }
+      this.showErr(e.message, true);
+      return;
+    }
+    clearTimeout(slowTip);
+    if (seq !== this.loadSeq) return;
+    this.info = info; this.infoAt = Date.now();
+    this.meta.title = this.meta.title || info.title;
+    this.chapters = (info.chapters || []).map(c => ({ start: +c.start, end: +c.end, title: c.title }));
+    this.el.classList.toggle('isLive', !!info.live);
+    this.$('.liveBadge').style.display = info.live ? '' : 'none';
+    this.$('.time').style.display = info.live ? 'none' : '';
+    if (this.mode === 'main') this.$('.b-cc').style.display = (info.captions || []).length ? '' : 'none';
+    await this.startEngine(opt.start || 0, opt.quality);
+    if (seq !== this.loadSeq) return;
+    // 실시간 TV: 방송사에 로그인하지 않으면 방송사 사이트처럼 미리보기만
+    if (info.preview && info.previewSec) {
+      const who = { kbs: 'KBS', mbc: 'MBC', sbs: 'SBS' }[info.login] || '방송사';
+      this.toastIn(`미리보기 ${info.previewSec >= 120 ? Math.round(info.previewSec / 60) + '분' : info.previewSec + '초'} · ${who}에 로그인하면 계속 볼 수 있어요`, 5000);
+      this.previewT = setTimeout(() => {
+        if (seq !== this.loadSeq) return;
+        this.stop();
+        this.showErr(`미리보기가 끝났어요. ${who}에 로그인하면 끝까지 볼 수 있어요 (실시간 TV의 [${who} 로그인] 버튼)`);
+        if (this.o.onPreviewEnd) this.o.onPreviewEnd(info.login);
+      }, info.previewSec * 1000);
+    }
+    this.setupCaptions();
+    this.applyGain();
+    this.mediaSession();
+    if (S.sponsor && !info.live && !info.local && !info.tv && this.mode === 'main') this.loadSponsor(meta.id, seq);
+    this.sb = null;
+    if (!info.live && !info.local) API.get('/api/storyboard?id=' + meta.id).then(d => {
+      if (seq !== this.loadSeq || !d.levels || !d.levels.length) return;
+      // 가장 선명한 단계 (보통 마지막)
+      this.sb = d.levels.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
+    }).catch(() => { });
+    else if (String(meta.id).startsWith('lv:')) {
+      // 내 동영상: 처음 보는 파일은 뒤에서 만드는 동안 잠시 기다렸다가 다시 확인
+      const tryLV = (n) => API.get('/api/local/storyboard?id=' + encodeURIComponent(meta.id)).then(d => {
+        if (seq !== this.loadSeq) return;
+        if (d.levels && d.levels.length) { this.sb = d.levels[0]; return; }
+        if (d.pending && n < 120) setTimeout(() => tryLV(n + 1), n < 10 ? 2000 : 5000);
+      }).catch(() => { });
+      tryLV(0);
+    }
+    if (opt.autoplay !== false) this.play(true);
+    else { this.el.classList.remove('loading'); this.el.classList.add('needplay'); }
+  }
+
+  async startEngine(start, quality) {
+    const info = this.info, v = this.v;
+    if (this.eng) { this.eng.destroy(); this.eng = null; }
+    this.cur = null;
+    const box = this.el.getBoundingClientRect();
+    const tile = this.mode === 'tile';
+    const pref = quality || (tile ? 'auto' : S.quality);
+    this.prefQ = pref;
+    try {
+      // 오프라인 보관본이 있으면 그것으로 (인터넷 없이도 재생)
+      if (info.offline && !this.forceOnline && /\.m3u8$/.test(info.offline)) {
+        // 안드로이드 오프라인 저장본 (HLS 조각)
+        const e = new Engine.HlsEng(v, info.offline, (m) => this.engFail(m), { start, fixed: true });
+        this.eng = e; this.cur = { label: '저장본' + (info.offlineH ? ' ' + info.offlineH + 'p' : ''), h: info.offlineH || 0, compat: true, offline: true };
+        await e.start();
+        return this.updQualityBadge();
+      } else if (info.offline && !this.forceOnline) {
+        const e = new Engine.Progressive(v, info.offline, start);
+        this.eng = e; this.cur = { label: (info.local ? '원본' : '저장본') + (info.offlineH ? ' ' + info.offlineH + 'p' : ''), h: info.offlineH || 0, compat: true, offline: true };
+        if (info.local) {
+          // 내 동영상: 브라우저가 못 여는 코덱이면 변환 재생으로
+          const seq = this.loadSeq;
+          v.addEventListener('error', () => {
+            if (seq !== this.loadSeq || this.eng !== e || !v.error) return;
+            const t = v.currentTime || start;
+            this.toastIn('이 파일은 변환해서 재생합니다…', 3000);
+            API.get('/api/play?conv=1&id=' + encodeURIComponent(info.id)).then(ni => { if (seq !== this.loadSeq) return; this.info = ni; return this.startEngine(t).then(() => { this.setupCaptions(); this.play(); }); })
+              .catch(err => this.showErr(err.message));
+          }, { once: true });
+        }
+        await e.start();
+        return this.updQualityBadge();
+      }
+      // 내 동영상: 예전 형식은 보면서 바로 변환 (HLS)
+      if (info.localHls) {
+        const e = new Engine.HlsEng(v, info.localHls, (m) => this.engFail(m), { start, fixed: true });
+        this.eng = e; await e.start();
+        this.cur = { label: '변환 재생', compat: true, offline: true };
+        return this.updQualityBadge();
+      }
+      // 소리만 듣기
+      this.el.classList.toggle('audioOnly', !!(S.audioOnly && this.mode === 'main' && info.hlsMaster && !info.live));
+      if (S.audioOnly && this.mode === 'main' && info.hlsMaster && !info.live && !this.forceDash) {
+        const e = new Engine.HlsEng(v, info.hlsMaster + '&fam=audio', (m) => { S.audioOnly = false; this.el.classList.remove('audioOnly'); this.engFail(m); }, { start, fixed: true });
+        this.eng = e; this.fam = 'audio';
+        await e.start();
+        this.cur = { label: '소리만', audio: true };
+        return this.updQualityBadge();
+      }
+      if (info.live && info.hls) {
+        const e = new Engine.HlsEng(v, info.hls, (m) => this.engFail(m), { live: true, cap: tile && !this.o.noCap ? S.deckQuality : null, onLevel: () => this.updQualityBadge() });
+        this.eng = e; await e.start();
+        if (pref !== 'auto') this.pickHlsLevel(pref);
+        return this.updQualityBadge();
+      }
+      if (Player.dashIds.has(info.id)) this.forceDash = true; // 전에 HLS 소리가 비었던 영상
+      // 1순위: HLS — 기다림 없이 바로 시작, 화질 자동 조절
+      if (info.hlsMaster && S.codec !== 'av01' && !this.forceDash) {
+        const fams = info.hlsFams || {};
+        const need = (box.height || 540) * Math.min(window.devicePixelRatio || 1, 2);
+        const wantH = pref === 'auto' ? need : +pref;
+        const vp9 = fams.vp09 && Engine.supported('video/mp4; codecs="vp09.00.50.08"');
+        let fam = fams.avc1 ? 'avc1' : 'vp09';
+        if (vp9 && S.codec !== 'avc1' && (!fams.avc1 || wantH > fams.avc1 * 1.05)) fam = 'vp09';
+        if (tile && fams.avc1) fam = 'avc1';
+        const e = new Engine.HlsEng(v, info.hlsMaster + '&fam=' + fam, (m) => this.engFail(m), { start, tile, cap: tile && !this.o.noCap ? S.deckQuality : null, onLevel: () => this.updQualityBadge() });
+        this.eng = e; this.fam = fam;
+        await e.start();
+        if (pref !== 'auto') this.pickHlsLevel(pref);
+        this.silenceWatch();
+        return this.updQualityBadge();
+      }
+      if (info.fast) {
+        // 빠른 정보에는 DASH 형식이 없으므로 yt-dlp로 전체 정보를 받음
+        const full = await API.get('/api/play?full=1&id=' + info.id);
+        full.chapters = (full.chapters && full.chapters.length) ? full.chapters : info.chapters;
+        this.info = Object.assign({}, full, { captions: info.captions && info.captions.length ? info.captions : full.captions });
+        return this.startEngine(start, quality);
+      }
+      const list = Engine.usable(info, S.codec);
+      this.vlist = list;
+      const cap = tile && !this.o.noCap ? S.deckQuality : null;
+      const fmt = Engine.pick(list, pref, box.height || 540, cap);
+      const aud = (info.audio || [])[0];
+      if (!fmt || !aud) throw new Error('지원하는 화질 없음');
+      const e = new Engine.Dash(v, { id: info.id, video: fmt, audio: aud, duration: info.duration, ahead: tile ? 25 : 50, onFail: (m) => this.engFail(m) });
+      this.eng = e; this.cur = fmt;
+      if (info.waitMs > 0) this.toastIn('영상 준비 중…', info.waitMs);
+      await e.start(start);
+    } catch (err) {
+      console.warn('engine', err);
+      if (this.eng) this.eng.destroy();
+      this.eng = null;
+      if (info.hlsMaster && !this.forceDash && !(info.live)) { this.forceDash = true; return this.startEngine(start, quality); }
+      const mux = (info.muxed || []).sort((a, b) => b.h - a.h)[0];
+      if (!mux) { this.showErr(err.message || '재생할 수 없습니다'); return; }
+      const e = new Engine.Progressive(v, `/v/${info.id}/${mux.id}`, start);
+      this.eng = e; this.cur = { label: mux.label + ' (호환)', h: mux.h, compat: true };
+      await e.start();
+    }
+    this.updQualityBadge();
+  }
+
+  isHls() { return this.eng && this.eng.isHls; }
+  // 유튜브 원래 언어·더빙 소리 목록
+  audioTracks() {
+    if (!this.isHls() || !this.eng.hls) return [];
+    const h = this.eng.hls;
+    return (h.audioTracks || []).map((t, i) => {
+      let n = t.name || t.lang || ('트랙 ' + (i + 1));
+      n = n.replace(/\s*-\s*original$/i, ' (원래 언어)').replace(/\s*-\s*dubbed-auto$/i, ' (자동 더빙)').replace(/\s*-\s*dubbed$/i, ' (더빙)').replace(/^Default$/, '기본');
+      return { id: i, name: n, on: h.audioTrack === i };
+    });
+  }
+  pickHlsLevel(q) {
+    const L = this.eng.levels; let best = -1;
+    L.forEach((l, i) => { if (l.h <= +q && (best < 0 || l.h > L[best].h || (l.h === L[best].h && (l.fps || 0) > (L[best].fps || 0)))) best = i; });
+    if (best < 0) best = L.reduce((a, l, i) => (a < 0 || l.h < L[a].h ? i : a), -1);
+    this.eng.setLevel(best);
+  }
+  // 지금 화질 이름
+  qLabel() {
+    if (this.cur && (this.cur.audio || this.cur.offline)) return this.cur.label;
+    if (this.isHls()) { const c = this.eng.current(); return c ? c.h + 'p' + (c.fps > 30 ? Math.round(c.fps) : '') : ''; }
+    return this.cur ? this.cur.label : '';
+  }
+  qHeight() {
+    if (this.cur && this.cur.audio) return 0;
+    if (this.isHls() && this.fam !== 'audio') { const c = this.eng.current(); return c ? c.h : 0; }
+    return this.cur && this.cur.h ? Engine.shortSide(this.cur) : 0;
+  }
+  // 고를 수 있는 화질 목록 (높이 기준)
+  qualityOptions() {
+    if (this.cur && (this.cur.audio || this.cur.offline)) return [];
+    if (this.isHls()) {
+      const hs = new Set(this.eng.levels.map(l => l.h));
+      const f = (this.info && this.info.hlsFams) || {};
+      if (!this.info.live && f.vp09 && Engine.supported('video/mp4; codecs="vp09.00.50.08"')) for (const x of [1440, 2160, 4320]) if (x <= f.vp09) hs.add(x);
+      return [...hs].sort((a, b) => b - a).map(h => ({ h, label: h + 'p', tag: h >= 2160 ? '4K' : h >= 1440 ? 'QHD' : h >= 720 ? 'HD' : '' }));
+    }
+    return (this.vlist || []).map(f => ({ h: Engine.shortSide(f), label: f.label, tag: (Engine.shortSide(f) >= 2160 ? '4K' : Engine.shortSide(f) >= 1440 ? 'QHD' : Engine.shortSide(f) >= 720 ? 'HD' : '') + ' · ' + f.codec, id: f.id }));
+  }
+
+  // 보는 중에 인터넷이 끊긴 경우: 오류로 끝내지 않고 그 자리에서 기다렸다가 연결되면 이어서
+  async netOk() { try { return !!(await API.get('/api/net', { timeout: 6000 })).ok; } catch (e) { return false; } }
+  // failed: 엔진이 이미 포기했으면 연결된 뒤 새로 붙임, 아니면(버퍼만 비어 멈춤) 다시 받기만
+  netHold(t, playing, failed) {
+    if (this.netHolding) { if (failed) this.netHoldFailed = true; return; }
+    this.netHolding = true; this.netHoldFailed = !!failed;
+    const seq = this.loadSeq;
+    this.el.classList.add('loading');
+    this.toastIn('인터넷 연결이 끊겼어요 · 연결되면 이어서 재생해요', 600000);
+    const tryNow = async () => {
+      if (!this.netHolding || seq !== this.loadSeq) { this.netHolding = false; window.removeEventListener('online', tryNow); return; }
+      clearTimeout(this.netHoldT);
+      if (!(await this.netOk())) { this.netHoldT = setTimeout(tryNow, 4000); return; }
+      this.netHolding = false; window.removeEventListener('online', tryNow);
+      this.toastIn('다시 연결됐어요', 1500);
+      try {
+        if (!this.netHoldFailed && this.eng && this.eng.hls) { this.eng.retries = 0; this.eng.hls.startLoad(); }
+        else { await this.startEngine(this.netHoldFailed ? t : this.v.currentTime); if (playing) this.play(); }
+      } catch (e) { this.showErr(e.message, true); }
+    };
+    window.addEventListener('online', tryNow);
+    this.netHoldT = setTimeout(tryNow, 4000);
+  }
+  async engFail(msg) {
+    // 인터넷이 끊겼으면 다른 방식으로 바꾸거나 오류를 띄우지 않고 기다림 (보관본·내 동영상은 해당 없음)
+    if (this.info && !this.info.local && !(this.cur && this.cur.offline)) {
+      const t = this.v.currentTime, playing = !this.v.paused || this.el.classList.contains('loading');
+      if (!navigator.onLine || !(await this.netOk())) { this.netHold(t, playing, true); return; }
+    }
+    if (!this.retried && this.info && this.infoAt && Date.now() - this.infoAt > 3600e3 && !this.info.local) {
+      this.retried = true; const playing = !this.v.paused || this.el.classList.contains('loading');
+      this.infoAt = 0; this.refreshInfo(playing); return;
+    }
+    // HLS가 안 되면 DASH로
+    if (this.isHls() && this.info && !this.info.live && !this.forceDash) {
+      const t = this.v.currentTime, playing = !this.v.paused || this.el.classList.contains('loading');
+      console.warn('hls fail → dash', msg);
+      this.forceDash = true;
+      this.startEngine(t).then(() => { this.setupCaptions(); if (playing) this.play(); });
+      return;
+    }
+    // 한 번은 새 주소로 다시 시도, 그래도 안 되면 오류 표시
+    if (!this.retried && this.info) {
+      this.retried = true;
+      const t = this.v.currentTime, playing = !this.v.paused;
+      API.get('/api/play?fresh=1&id=' + this.info.id).then(info => { this.info = info; this.infoAt = Date.now(); return this.startEngine(t); })
+        .then(() => { if (playing) this.play(); }).catch(e => this.showErr(e.message));
+      return;
+    }
+    this.showErr(msg);
+  }
+
+  async setQuality(q) {
+    if (!this.info) return;
+    if (this.isHls()) {
+      if (q === 'auto') { this.prefQ = 'auto'; this.eng.setLevel(-1); this.toastIn('화질: 자동'); return; }
+      const has = this.eng.levels.some(l => l.h === +q);
+      if (has) { this.prefQ = q; this.pickHlsLevel(q); this.toastIn('화질: ' + q + 'p'); return; }
+      // 다른 코덱 계열(4K 등)이 필요하면 다시 불러옴
+    }
+    const t = this.v.currentTime, playing = !this.v.paused;
+    this.el.classList.add('loading');
+    await this.startEngine(t, q);
+    this.setupCaptions();
+    if (playing) this.play();
+    this.toastIn('화질: ' + (q === 'auto' ? '자동' : q + 'p'));
+  }
+
+  updQualityBadge() {
+    const q = this.$('.b-set .q');
+    const h = this.qHeight();
+    q.style.display = h >= 720 ? '' : 'none';
+    q.textContent = h >= 2160 ? '4K' : h >= 1440 ? 'QHD' : 'HD';
+  }
+
+  // ---- 실시간 방송 따라가기 ----
+  liveSeg() { // 영상 조각 길이(초): 유튜브는 지연 '아주 짧게' 1초 · '짧게' 2초 · '보통' 5초 정도
+    try { const h = this.eng && this.eng.hls; const lv = h && h.levels && h.levels[Math.max(0, h.currentLevel)]; const td = lv && lv.details && lv.details.targetduration; if (td > 0) return td; } catch (e) { }
+    return 2;
+  }
+  liveBase(seg) {
+    const m = S.liveMode || 'auto';
+    if (m === 'stable') return Math.max(15, seg * 4);
+    if (m === 'close') return Math.max(3, seg * 1.5);
+    return seg <= 1.5 ? Math.max(3, seg * 3) : seg <= 2.5 ? Math.max(5, seg * 2.5) : Math.min(15, seg * 3);
+  }
+  liveTarget() { const seg = this.liveSeg(); return this.liveBase(seg) + ((this.lv && this.lv.extra) || 0); }
+  liveJump() {
+    const d = this.duration(); if (!d) return;
+    const L = this.lv || (this.lv = {}); L.behind = false;
+    if (L.rate) { this.v.playbackRate = 1; L.rate = false; }
+    this.seek(Math.max(0, d - this.liveTarget()), false);
+    if (this.v.paused) this.play();
+  }
+  liveCtl(d, t) {
+    const v = this.v, L = this.lv || (this.lv = {}), now = performance.now();
+    if (!d) return;
+    const seg = this.liveSeg(), base = this.liveBase(seg);
+    // 네트워크가 좋아지면 한 단계씩 다시 가깝게 (2분 동안 안 끊기고, 앞쪽에 넉넉히 받아 둔 경우)
+    if (L.extra > 0 && (S.liveAdapt === false || (now - (L.lastStall || 0) > 120000 && now - (L.lastStep || 0) > 60000 && this.bufAhead() >= Math.min(base, 8) * 0.6))) {
+      L.extra = S.liveAdapt === false ? 0 : Math.max(0, L.extra - Math.max(2, seg)); L.lastStep = now;
+    }
+    const target = base + (L.extra || 0), lat = d - t;
+    const edge = lat <= target + 3;
+    const b = this.$('.liveBadge');
+    b.classList.toggle('edge', edge);
+    const lbl = edge || S.liveLag === false ? '실시간' : '−' + Math.round(lat) + '초';
+    if (b._l !== lbl) { b._l = lbl; b.innerHTML = '<i></i>' + lbl; b.title = edge ? '실시간' : '실제 방송보다 ' + Math.round(lat) + '초 늦음 · 누르면 따라잡기'; }
+    // 자동 따라잡기
+    const userRate = !L.rate && v.playbackRate !== 1;
+    if (S.liveCatch === false || L.behind || v.paused || v.seeking || v.readyState < 3 || userRate || this.holding || (L.lastStall && now - L.lastStall < 8000)) {
+      if (L.rate && (S.liveCatch === false || L.behind || v.paused)) { v.playbackRate = 1; L.rate = false; }
+      return;
+    }
+    if (lat > target + 30) { L.rate = false; v.playbackRate = 1; this.seek(Math.max(0, d - target), false); return; }
+    if (lat > target + 3) { const r = lat > target + 10 ? 1.1 : 1.05; if (v.playbackRate !== r) { v.playbackRate = r; } L.rate = true; }
+    else if (L.rate && lat <= target + 0.5) { v.playbackRate = 1; L.rate = false; }
+  }
+  // 재생 정보: 스크롤 없이 화면(조작 막대 위까지)에 다 들어가게. 넘치면 글자를 조금씩 줄임
+  fitStats() {
+    const box = this.$('.statsBox'); if (!box.classList.contains('on')) return;
+    const H = this.el.clientHeight - box.offsetTop - 58, W = this.el.clientWidth - box.offsetLeft - 12;
+    if (H <= 0 || W <= 0) return;
+    const t = box.querySelector('.stT'), over = () => box.scrollHeight > H || box.scrollWidth > W;
+    const top = this.mode === 'tile' ? 10.5 : 12;
+    const fit = (min, cols) => {
+      t.style.columnCount = cols; let fs = top; box.style.fontSize = fs + 'px';
+      while (fs > min && over()) { fs -= 0.5; box.style.fontSize = fs + 'px'; }
+      return !over();
+    };
+    // 한 줄로 10px 이상에 들어가면 그대로, 아니면 두 칸으로 나눠 더 크게, 그래도 안 되면 더 작게
+    if (fit(10, 1)) return;
+    if (W > 330 && fit(9, 2)) return;
+    fit(7, 1);
+  }
+  liveStats() {
+    if (!this.info || !this.info.live) return [];
+    const d = this.duration(), L = this.lv || {}, seg = this.liveSeg(), base = this.liveBase(seg);
+    const kind = seg <= 1.5 ? '아주 짧게' : seg <= 2.5 ? '짧게' : '보통';
+    const mode = { auto: '자동', stable: '안정 우선', close: '최대한 가깝게' }[S.liveMode || 'auto'];
+    const st = L.behind ? '되감아 보는 중 (따라잡지 않음)' : L.rate ? `따라잡는 중 ${this.v.playbackRate}배` : S.liveCatch === false ? '자동 따라잡기 꺼짐' : '맞춰 가는 중';
+    return [
+      `실시간 지연 ${d ? (d - this.v.currentTime).toFixed(1) : '-'}초`,
+      `방송 지연   ${kind} · 조각 ${seg}초`,
+      `목표 거리   ${(base + (L.extra || 0)).toFixed(0)}초 (${mode}${L.extra ? ` · 네트워크 때문에 +${L.extra}초` : ''})`,
+      `상태        ${st}`,
+    ];
+  }
+  bufAhead() { const v = this.v, b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + 0.3 && b.end(i) > v.currentTime) return b.end(i) - v.currentTime; return 0; }
+  // 영상 주소는 몇 시간 지나면 막힘: 오래 열어 둔 영상(멀티뷰 칸 등)은 재생 전에 새 주소로
+  stale() {
+    return !!(this.info && this.infoAt && !this.info.local && !(this.cur && this.cur.offline) && Date.now() - this.infoAt > 2 * 3600e3);
+  }
+  async refreshInfo(andPlay) {
+    if (this._refreshing || !this.info) return; this._refreshing = true;
+    const t = this.v.currentTime; this.el.classList.add('loading');
+    try {
+      const info = await API.get('/api/play?fresh=1&id=' + encodeURIComponent(this.info.id));
+      this.info = info; this.infoAt = Date.now(); this.forceDash = false; this.retried = false;
+      await this.startEngine(t);
+      if (this.setupCaptions) this.setupCaptions();
+      if (andPlay) this.play();
+    } catch (e) { this.showErr(e.message); }
+    finally { this._refreshing = false; }
+  }
+  play(auto) {
+    if (this.stale()) { this.refreshInfo(true); return; }
+    const p = this.v.play();
+    if (p) p.then(() => this.el.classList.remove('needplay')).catch((e) => {
+      if (e.name === 'NotAllowedError') { this.el.classList.add('needplay'); this.el.classList.remove('loading'); }
+    });
+  }
+  pause() { this.v.pause(); }
+  toggle() {
+    const fl = !(document.documentElement.classList.contains('android') && this.mode === 'main'); // 폰: 가운데 ▶/❚❚ 버튼과 겹쳐 떨려 보여서 빼고
+    if (this.v.paused || this.v.ended) { this.play(); if (fl) this.flash('play'); } else { this.pause(); if (fl) this.flash('pause'); }
+  }
+  seek(t, user = true) {
+    if (!isFinite(t)) return;
+    const d = this.duration();
+    if (d) t = Math.max(0, Math.min(t, d - 0.2));
+    if (user) this.userSeekAt = performance.now();
+    if (user && this.info && this.info.live && d) { const L = this.lv || (this.lv = {}); L.behind = d - t > this.liveTarget() + 10; if (L.rate) { this.v.playbackRate = 1; L.rate = false; } }
+    this.v.currentTime = t;
+    this.ui();
+  }
+  duration() {
+    if (this.info && this.info.live) { const s = this.v.seekable; return s.length ? s.end(s.length - 1) : 0; }
+    return (this.eng && this.eng.duration) || (this.info && this.info.duration) || this.v.duration || 0;
+  }
+  setMuted(m) { this.v.muted = m; this.updVol(); }
+  stop() {
+    if (this.netHolding) { this.netHolding = false; clearTimeout(this.netHoldT); }
+    this.loadSeq = (this.loadSeq || 0) + 1;
+    clearTimeout(this.previewT); this.previewT = null;
+    if (this.eng) { this.eng.destroy(); this.eng = null; }
+    this.v.querySelectorAll('track').forEach(t => t.remove());
+    this.v.removeAttribute('src'); try { this.v.load(); } catch (e) { }
+    this.retried = false;
+    this.el.classList.add('paused');
+  }
+  destroy() { this.stop(); clearInterval(this.statsTimer); clearInterval(this._sw); this.el.remove(); }
+
+  // ---------- 자막 ----------
+  setupCaptions(force) {
+    this.v.querySelectorAll('track').forEach(t => t.remove());
+    const caps = (this.info && this.info.captions) || [];
+    if (this.mode !== 'main' && !this.o.capsOK) return; // 쇼츠는 작은 플레이어지만 자막 씀
+    let c = null;
+    if (force !== undefined) c = force;
+    else if (this.info && this.info.local && caps.length && !this.localCapOff) c = caps.find(x => x.lang === (S.captionLang || 'ko')) || caps[0];   // 내 동영상: 자막 파일이 있으면 켬
+    else if (S.captions) {
+      const L = S.captionLang || 'ko';
+      c = caps.find(x => !x.auto && x.lang === L) || caps.find(x => !x.auto && x.lang.startsWith(L)) ||
+        caps.find(x => x.auto && x.lang === L + '-orig') || caps.find(x => x.auto && x.lang === L) || null;
+    }
+    this.capCur = c;
+    this.$('.b-cc') && this.$('.b-cc').classList.toggle('on', !!c);
+    if (!c) return;
+    const tr = document.createElement('track');
+    tr.kind = 'subtitles'; tr.src = c.url; tr.srclang = c.lang.split('-')[0]; tr.label = c.name; tr.default = true;
+    this.v.appendChild(tr);
+    tr.addEventListener('load', () => { tr.track.mode = 'showing'; });
+    tr.addEventListener('error', () => this.toastIn('자막을 불러오지 못했습니다'));
+    setTimeout(() => { if (tr.track) tr.track.mode = 'showing'; }, 50);
+  }
+  toggleCaptions() {
+    const caps = (this.info && this.info.captions) || [];
+    if (!caps.length) { this.toastIn('자막이 없는 영상입니다'); return; }
+    if (this.capCur) { this.setupCaptions(null); S.captions = false; if (this.info && this.info.local) this.localCapOff = true; this.toastIn('자막 끔'); }
+    else {
+      S.captions = true; this.setupCaptions();
+      if (!this.capCur) this.setupCaptions(caps[0]);
+      this.toastIn('자막: ' + (this.capCur ? this.capCur.name : ''));
+    }
+    saveSettings({ captions: S.captions });
+  }
+
+  // ---------- 협찬 건너뛰기 ----------
+  async loadSponsor(id, seq) {
+    try {
+      const segs = await API.get('/api/sponsor?id=' + id);
+      if (seq !== this.loadSeq) return;
+      const cats = S.sponsorCats || ['sponsor'];
+      this.sponsor = segs.filter(s => cats.includes(s.cat)).map(s => ({ start: +s.start, end: +s.end, cat: s.cat }));
+      this.renderRail();
+    } catch (e) { }
+  }
+  checkSponsor(t) {
+    if (!this.sponsor.length || this.v.paused) return;
+    const recentUserSeek = this.userSeekAt && performance.now() - this.userSeekAt < 1200;
+    for (let i = 0; i < this.sponsor.length; i++) {
+      const s = this.sponsor[i];
+      if (t >= s.start && t < s.end - 0.4) {
+        if (this.skipped.has(i)) return;
+        if (recentUserSeek) { this.skipped.add(i); return; }
+        this.skipped.add(i);
+        const back = t;
+        this.seek(s.end, false);
+        const b = this.$('.skipBtn');
+        b.querySelector('span').textContent = `${SB_NAMES[s.cat] || '구간'} 건너뜀 · 되돌리기`;
+        b.classList.add('on');
+        b.onclick = (e) => { e.stopPropagation(); this.seek(back); b.classList.remove('on'); };
+        clearTimeout(this.skipT); this.skipT = setTimeout(() => b.classList.remove('on'), 5000);
+        return;
+      }
+    }
+  }
+
+  // ---------- 화면 조작 ----------
+  bindUI() {
+    const v = this.v, el = this.el, $ = this.$;
+    const vr = $('.volr');
+    vr.value = v.volume;
+    const ev = (n, f) => v.addEventListener(n, f);
+    ev('play', () => { this.hideEnd(); if (this.mode === 'main' && navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'; el.classList.remove('paused', 'needplay'); this.setIcon('.b-play', 'pause'); this.setIcon('.m-play', 'pause'); this.ui(); this.o.onState && this.o.onState('play'); });
+    ev('pause', () => { if (this.mode === 'main' && navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'; el.classList.add('paused'); this.setIcon('.b-play', 'play'); this.setIcon('.m-play', 'play'); this.ui(); this.o.onState && this.o.onState('pause'); });
+    ev('playing', () => {
+      el.classList.remove('loading'); $('.poster').classList.add('off'); clearTimeout(this.netWaitT);
+      if (this.netHolding) { this.netHolding = false; clearTimeout(this.netHoldT); this.toastIn('다시 연결됐어요', 1500); }
+    });
+    ev('loadeddata', () => { $('.poster').classList.add('off'); });
+    ev('waiting', () => {
+      el.classList.add('loading');
+      // 6초 넘게 멈춰 있으면 인터넷이 끊긴 건지 확인해서 알려 줌 (보관본·내 동영상 제외)
+      clearTimeout(this.netWaitT);
+      this.netWaitT = setTimeout(async () => {
+        if (v.readyState >= 3 || v.paused || this.netHolding || !this.info || this.info.local || (this.cur && this.cur.offline)) return;
+        if (!(await this.netOk())) this.netHold(v.currentTime, true, false);
+      }, 6000);
+      if (v.seeking || (this.userSeekAt && performance.now() - this.userSeekAt < 2000)) return;
+      const now = performance.now();
+      this.stalls = this.stalls.filter(x => now - x < 30000); this.stalls.push(now);
+      if (this.stalls.length >= 3 && (this.prefQ === 'auto' || !this.prefQ) && this.cur && !this.cur.compat && !this.isHls()) {
+        const lower = (this.vlist || []).filter(f => Engine.shortSide(f) < Engine.shortSide(this.cur)).sort((a, b) => Engine.shortSide(b) - Engine.shortSide(a))[0];
+        if (lower) { this.stalls = []; this.setQuality(String(Engine.shortSide(lower))).then(() => { this.prefQ = 'auto'; }); this.toastIn('끊김이 있어 화질을 낮췄습니다'); }
+      }
+    });
+    ev('canplay', () => el.classList.remove('loading'));
+    ev('seeked', () => { if (v.readyState >= 3) el.classList.remove('loading'); if (!v.ended && v.currentTime < (v.duration || 1e9) - 1) this.hideEnd(); });
+    ev('timeupdate', () => this.tick());
+    ev('progress', () => this.tickBuf());
+    ev('durationchange', () => this.tick());
+    ev('volumechange', () => this.updVol());
+    ev('ratechange', () => { if (this.lv && this.lv.rate || (this.lv && this.lv.wasRate)) { this.lv.wasRate = !!this.lv.rate; return; } if (this.mode === 'main' && !this.holding && Date.now() - (this.holdEndAt || 0) > 600) this.toastIn(v.playbackRate + 'x'); });
+    ev('ended', () => { this.o.onEnded && this.o.onEnded(); });
+    ev('error', () => { if (v.error && this.eng && !(this.eng instanceof Engine.Progressive) && !this.isHls()) this.engFail('재생 오류 (' + (v.error.message || v.error.code) + ')'); });
+
+    // 클릭·더블클릭
+    let clickT = null;
+    const isCtrl = (e) => e.target.closest('.ctrl,.menu,.skipBtn,.nextOv,.endOv.on,.err,.bigplay,.mctr .mc');
+    // 터치(폰·태블릿): 한 번 누르면 조작 막대만 보이기/숨기기, 양쪽을 두 번 누르면 10초 이동 (재생은 ▶ 버튼으로)
+    el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return;
+      this.touchAt = Date.now(); this.touchTap = true;
+      this.wasUI = el.classList.contains('ui');
+      // 누르고 있으면 2배속 (손을 떼면 원래 속도로)
+      clearTimeout(this.holdT);
+      if (this.mode === 'main' && !isCtrl(e)) {
+        this.holdXY = [e.clientX, e.clientY];
+        this.holdT = setTimeout(() => {
+          if (v.paused || this.holding) return;
+          this.holding = true; this.holdRate = v.playbackRate; v.playbackRate = 2;
+          el.classList.add('holding'); el.classList.remove('ui');
+        }, 480);
+      }
+    }, true);
+    const holdEnd = () => {
+      clearTimeout(this.holdT);
+      if (!this.holding) return;
+      this.holding = false; this.holdEndAt = Date.now(); v.playbackRate = this.holdRate || 1; el.classList.remove('holding');
+      this.skipTap = true; // 손을 뗄 때 생기는 누름은 무시
+    };
+    el.addEventListener('pointermove', (e) => { if (e.pointerType === 'touch' && this.holdXY && !this.holding && Math.hypot(e.clientX - this.holdXY[0], e.clientY - this.holdXY[1]) > 14) clearTimeout(this.holdT); });
+    el.addEventListener('pointerup', holdEnd); el.addEventListener('pointercancel', holdEnd);
+    el.addEventListener('contextmenu', (e) => { if (Date.now() - (this.touchAt || 0) < 2000) e.preventDefault(); });
+    el.addEventListener('click', (e) => {
+      if (isCtrl(e)) return;
+      if (this.mode === 'tile') { this.ui(); this.o.onClick && this.o.onClick(); return; }
+      if (this.o.onClickMini && this.o.onClickMini(e, this.touchTap)) { this.touchTap = false; this.skipTap = false; return; }
+      if (this.skipTap) { this.skipTap = false; this.touchTap = false; return; }
+      if (this.touchTap) { this.touchTap = false; this.touchTapAt(e); return; }
+      clearTimeout(clickT);
+      clickT = setTimeout(() => this.toggle(), 200);
+    });
+    el.addEventListener('dblclick', (e) => {
+      if (isCtrl(e)) return;
+      if (Date.now() - (this.touchAt || 0) < 1000) return; // 터치는 touchTapAt 에서
+      clearTimeout(clickT);
+      if (this.o.isDocked && this.o.isDocked()) return; // 구석의 작은 화면: 두 번 클릭 = 크기 바꾸기 (Watch 에서)
+      if (this.mode === 'tile' && this.o.onDbl) { this.o.onDbl(); return; }
+      this.toggleFS();
+    });
+    $('.bigplay').addEventListener('click', (e) => { e.stopPropagation(); this.play(); });
+    $('.aoBack').addEventListener('click', (e) => { e.stopPropagation(); this.toggleAudioOnly(); });
+    el.addEventListener('mousemove', () => { if (Date.now() - (this.touchAt || 0) > 1000) this.ui(); });
+    el.addEventListener('mouseleave', () => { if (Date.now() - (this.touchAt || 0) < 1500) return; if (!v.paused && !this.menuOpen) { el.classList.remove('ui'); } });
+
+    $('.b-play').onclick = () => this.toggle();
+    // 폰·태블릿: 화면 가운데 ⏮ ▶ ⏭
+    const mp = $('.m-play'); if (mp) {
+      const keep = (e) => { e.stopPropagation(); this.ui(); };
+      mp.onclick = (e) => { keep(e); this.toggle(); };
+      // 이전·다음: 누르면 조작 막대를 숨기고 바로 넘어감 (넘어가는 동안 큰 ⏭ 아이콘이 남아 보이지 않게)
+      const go = (e, fn) => { e.stopPropagation(); this.el.classList.remove('ui'); clearTimeout(this.uiT); fn(); };
+      $('.m-next').onclick = (e) => go(e, () => { this.o.onNext && this.o.onNext(); });
+      $('.m-prev').onclick = (e) => { if (e.currentTarget.classList.contains('dis')) { e.stopPropagation(); return; } go(e, () => { this.o.onPrev && this.o.onPrev(); }); };
+    }
+    const nb = $('.b-next'); if (nb) nb.onclick = () => this.o.onNext && this.o.onNext();
+    const pb0 = $('.b-prev'); if (pb0) pb0.onclick = (e) => { if (pb0.classList.contains('dis')) return; this.o.onPrev && this.o.onPrev(); };
+    $('.b-mute').onclick = () => {
+      if (this.o.onMuteClick) { this.o.onMuteClick(); return; }
+      if (v.muted || v.volume === 0) { v.muted = false; if (v.volume === 0) v.volume = 0.5; } else v.muted = true;
+    };
+    vr.oninput = () => { v.volume = +vr.value; v.muted = +vr.value === 0; if (this.mode === 'main') { S.volume = v.volume; saveSettingsLater({ volume: v.volume }); } if (this.o.onVolume) this.o.onVolume(); };
+    $('.b-fs').onclick = () => this.toggleFS();
+    const pb = $('.b-pip'); if (pb) pb.onclick = () => this.togglePiP();
+    const db = $('.b-deck'); if (db) db.onclick = (e) => { e.stopPropagation(); if (typeof Watch !== 'undefined' && Watch.player === this) Watch.addToDeck(); };
+    // PIP 작은 창이 닫힐 때: [탭으로 돌아가기]면 영상은 계속 재생 중 → 메인 창을 앞으로 + 영상 화면으로
+    // (✕로 닫으면 브라우저가 영상을 멈춤 → 아무것도 안 함)
+    if (this.mode === 'main' && !window.TDAndroid) v.addEventListener('leavepictureinpicture', () => {
+      setTimeout(() => {
+        if (this.v.paused || this.v.ended) return;
+        try { fetch('/api/front', { method: 'POST' }); } catch (e) { }
+        window.focus();
+        if (this.o.onPipBack) this.o.onPipBack();
+      }, 150);
+    });
+    const tb = $('.b-theater'); if (tb) tb.onclick = () => this.o.onTheater && this.o.onTheater();
+    const cb = $('.b-cc'); if (cb) cb.onclick = () => this.toggleCaptions();
+    $('.b-set').onclick = (e) => { e.stopPropagation(); if (this.menuOpen) this.closeMenu(); else this.openMenu('root'); };   // 한 번 더 누르면 닫힘
+    $('.liveBadge').onclick = () => this.liveJump();
+    v.addEventListener('seeking', () => { if (this.lv) this.lv.seekAt = performance.now(); });
+    // 실시간 방송: 끊김(버퍼링) 기록 → 자동 조정
+    v.addEventListener('waiting', () => {
+      if (!this.info || !this.info.live || v.paused || v.seeking || v.currentTime < 3) return;
+      const L = this.lv || (this.lv = {}); const now = performance.now();
+      if (L.seekAt && now - L.seekAt < 3000) return; // 옮긴 직후 잠깐 기다리는 건 끊김이 아님
+      L.lastStall = now; if (L.rate) { v.playbackRate = 1; L.rate = false; }
+      L.stalls = (L.stalls || []).filter(x => now - x < 60000); L.stalls.push(now);
+      if (S.liveAdapt !== false && L.stalls.length >= 2) {
+        const seg = this.liveSeg(), step = Math.max(2, seg), base = this.liveBase(seg);
+        const max = Math.max(0, Math.min(30, base + 15) - base);
+        if ((L.extra || 0) < max) {
+          L.extra = Math.min(max, (L.extra || 0) + step); L.lastStep = now; L.stalls = [];
+          if (this.mode === 'main') this.toastIn('네트워크가 느려 조금 뒤에서 재생해요', 2000);
+        }
+      }
+    });
+    $('.chapName').onclick = () => this.o.onChapters && this.o.onChapters();
+    document.addEventListener('fullscreenchange', () => {
+      const fs = document.fullscreenElement === el;
+      el.classList.toggle('fs', fs);
+      this.setIcon('.b-fs', fs ? 'fullscreenExit' : 'fullscreen');
+      if (fs) this.ui(); else el.classList.remove('nocursor');
+    });
+
+    // 진행 막대
+    const pg = $('.prog2'), rail = $('.rail'), tip = $('.ptip');
+    const posOf = (e) => { const r = rail.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+    const showTip = (f) => {
+      const d = this.duration(); const t = f * d;
+      const ch = this.chapterAt(t);
+      tip.innerHTML = this.sbHTML(t) + (ch ? `<div class="pc">${esc(ch.title)}</div>` : '') + (this.info && this.info.live ? '-' + fmtTime(d - t) : fmtTime(t));
+      const r = rail.getBoundingClientRect(), w = tip.offsetWidth || 60;
+      const x = Math.max(w / 2, Math.min(r.width - w / 2, f * r.width));
+      tip.style.left = x + 'px';
+      $('.hoverbar').style.width = f * 100 + '%';
+    };
+    pg.addEventListener('mousemove', (e) => showTip(posOf(e)));
+    pg.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      pg.setPointerCapture(e.pointerId); pg.classList.add('drag'); this.dragging = true;
+      const mv = (ev2) => { const f = posOf(ev2); showTip(f); this.drawPlayed(f); };
+      const up = (ev2) => {
+        pg.removeEventListener('pointermove', mv); pg.removeEventListener('pointerup', up); pg.removeEventListener('pointercancel', up);
+        pg.classList.remove('drag'); this.dragging = false;
+        this.seek(posOf(ev2) * this.duration());
+      };
+      pg.addEventListener('pointermove', mv); pg.addEventListener('pointerup', up); pg.addEventListener('pointercancel', up);
+      mv(e);
+    });
+    pg.addEventListener('click', e => e.stopPropagation());
+
+    // 휠로 볼륨 (멀티뷰 칸은 제외)
+    if (this.mode === 'main') el.addEventListener('wheel', (e) => {
+      if (!document.fullscreenElement) return;
+      e.preventDefault(); v.muted = false;
+      v.volume = Math.max(0, Math.min(1, v.volume + (e.deltaY < 0 ? 0.05 : -0.05)));
+      S.volume = v.volume; saveSettingsLater({ volume: v.volume });
+      this.toastIn('볼륨 ' + Math.round(v.volume * 100) + '%');
+    }, { passive: false });
+
+    document.addEventListener('click', (e) => { if (this.menuOpen && !e.target.closest('.menu')) this.closeMenu(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.menuOpen) { this.closeMenu(); e.stopPropagation(); } }, true);
+  }
+
+  setIcon(sel, name) { const b = this.$(sel); if (b) b.innerHTML = ic(name) + (b.querySelector('.q') ? b.querySelector('.q').outerHTML : ''); }
+  updVol() {
+    const v = this.v;
+    const name = v.muted || v.volume === 0 ? 'volOff' : v.volume < 0.5 ? 'volLow' : 'volHigh';
+    this.setIcon('.b-mute', name);
+    const vr = this.$('.volr'); vr.value = v.muted ? 0 : v.volume;
+    vr.style.background = `linear-gradient(90deg,#fff ${vr.value * 100}%,#ffffff44 ${vr.value * 100}%)`;
+  }
+  touchTapAt(e) {
+    const el = this.el, v = this.v, r = el.getBoundingClientRect(), now = Date.now();
+    const x = (e.clientX - r.left) / Math.max(1, r.width), side = x < 0.35 ? -1 : x > 0.65 ? 1 : 0;
+    const lt = this.lastTap;
+    this.lastTap = { t: now, side };
+    if (side && lt && now - lt.t < 330 && lt.side === side && v.duration) {
+      this.seek(Math.min(Math.max(0, v.currentTime + side * 10), v.duration - 0.5));
+      this.toastIn(side < 0 ? '◀◀ 10초' : '10초 ▶▶');
+      return;
+    }
+    if (this.wasUI && !v.paused && !this.menuOpen) { el.classList.remove('ui'); clearTimeout(this.uiT); }
+    else this.ui();
+  }
+  // 이전 영상이 없으면 흐리게 (재생목록의 앞 영상 또는 이번에 보던 앞 영상)
+  updPrev() {
+    const has = !!(this.o.hasPrev && this.o.hasPrev());
+    this.el.querySelectorAll('.m-prev,.b-prev').forEach(b => b.classList.toggle('dis', !has));
+  }
+  ui() {
+    this.updPrev();
+    this.el.classList.add('ui'); this.el.classList.remove('nocursor');
+    clearTimeout(this.uiT);
+    const tileA = this.mode === 'tile' && window.TDAndroid; // 폰 멀티뷰 칸: 멈춰 있어도 3초 뒤 숨김 (위쪽 버튼과 같이)
+    this.uiT = setTimeout(() => {
+      if ((!this.v.paused || tileA) && !this.menuOpen && !this.dragging) this.el.classList.remove('ui');
+      // 전체 화면(또는 폰 리모컨의 극장·전체 화면)에서는 마우스를 잠시 안 움직이면 포인터를 숨김 (일시정지 중에도)
+      const full = document.fullscreenElement === this.el || (this.mode !== 'tile' && document.body.classList.contains('rcFill'));
+      if (full && !this.menuOpen && !this.dragging) this.el.classList.add('nocursor');
+    }, tileA ? 3000 : this.mode === 'tile' ? 1800 : 2600);
+  }
+  flash(name, force) {
+    if (this.mode === 'tile' && !force) return;
+    const f = this.$('.flash'); f.innerHTML = ic(name); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+  }
+  toastIn(msg, ms = 1600) {
+    const t = this.$('.toastIn'); t.textContent = msg; t.classList.add('on');
+    clearTimeout(this.toastT); this.toastT = setTimeout(() => t.classList.remove('on'), ms);
+  }
+  showErr(msg, retry) {
+    this.el.classList.remove('loading');
+    const e = this.$('.err'); e.classList.add('on');
+    e.querySelector('.em').textContent = msg || '재생할 수 없습니다';
+    const a = e.querySelector('.ea'); a.innerHTML = '';
+    if (this.meta) {
+      const b = document.createElement('button'); b.className = 'btn sm'; b.innerHTML = ic('refresh') + '다시 시도';
+      b.onclick = (ev) => { ev.stopPropagation(); this.load(this.meta, { start: this.v.currentTime || 0 }); };
+      a.appendChild(b);
+    }
+  }
+  // 채널 회원 전용 영상: 유튜브처럼 안내 + 유튜브에서 가입·보기 (결제는 유튜브에서만)
+  showMembers(m, id) {
+    this.el.classList.remove('loading');
+    if (this.o.onMembers) this.o.onMembers(m, id);
+    const e = this.$('.err'); e.classList.add('on', 'members');
+    e.querySelector('.em').innerHTML = `<div class="mbr">${m.thumb ? `<img src="${esc(m.thumb)}">` : ''}<div><b>${esc(m.title || '회원 전용 콘텐츠')}</b><span>${esc(m.desc || '')}</span></div></div>`;
+    const a = e.querySelector('.ea'); a.innerHTML = '';
+    const b = document.createElement('button'); b.className = 'btn sm white';
+    b.innerHTML = ic('open') + (window.TDAndroid ? '유튜브 앱에서 보기·가입' : '유튜브에서 보기·가입');
+    b.onclick = (ev) => { ev.stopPropagation(); window.open('https://www.youtube.com/watch?v=' + id, '_blank'); };
+    a.appendChild(b);
+    // 안드로이드: 유튜브 앱에서만 · PC 로그인 안 함: 멤버십 계정으로 로그인하면 여기서도 · PC 로그인했는데 안 됨: 엔진이 알려 준 이유
+    const android = !!(window.TDAndroid || m.android);
+    if (!android && !m.loggedIn && typeof Login !== 'undefined') {
+      const lb = document.createElement('button'); lb.className = 'btn sm';
+      lb.innerHTML = ic('user') + '로그인'; lb.onclick = (ev) => { ev.stopPropagation(); Login.open(); };
+      a.appendChild(lb);
+    }
+    const n = document.createElement('div'); n.className = 'mbrNote';
+    n.textContent = android ? '회원 전용 영상은 유튜브 앱에서만 볼 수 있어요. 위 버튼을 누르면 유튜브 앱에서 바로 열려요.'
+      : m.note ? m.note
+      : m.loggedIn ? '멤버십 가입과 결제는 유튜브에서 해 주세요.'
+      : '이 채널 멤버십에 가입한 계정으로 TubeDeck에 로그인하면 여기서도 볼 수 있어요. 가입과 결제는 유튜브에서 해 주세요.';
+    a.appendChild(n);
+  }
+  hideErr() { const e = this.$('.err'); e.classList.remove('on', 'members'); }
+  toggleFS() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else this.el.requestFullscreen().catch(() => { });
+  }
+  async togglePiP() {
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else await this.v.requestPictureInPicture();
+    } catch (e) { this.toastIn('작은 창으로 볼 수 없습니다'); }
+  }
+
+  // ---- 구간 반복: 누를 때마다 A 지정 → B 지정 → 해제 ----
+  abStep() {
+    const t = this.v.currentTime;
+    if (!this.ab) { this.ab = { a: t }; this.toastIn('구간 반복: A ' + fmtTime(t) + ' — 한 번 더 누르면 B', 2200); }
+    else if (this.ab.b === undefined) {
+      if (t <= this.ab.a + 0.5) { this.ab = null; this.toastIn('구간 반복 해제'); }
+      else { this.ab.b = t; this.toastIn(`구간 반복: ${fmtTime(this.ab.a)} ~ ${fmtTime(t)}`, 2200); this.seek(this.ab.a, false); }
+    } else { this.ab = null; this.toastIn('구간 반복 해제'); }
+    this.renderRail();
+  }
+  // ---- 장면 저장 (사진\TubeDeck 폴더) ----
+  async snapshot() {
+    const v = this.v;
+    if (!v.videoWidth) { this.toastIn('저장할 장면이 없습니다'); return; }
+    try {
+      const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+      const name = ((this.meta && this.meta.title) || 'TubeDeck').slice(0, 40) + '_' + fmtTime(v.currentTime).replace(/:/g, '-');
+      const r = await fetch('/api/snapshot?name=' + encodeURIComponent(name), { method: 'POST', body: blob });
+      if (!r.ok) throw new Error('저장 실패');
+      this.flash('check');
+      toast('장면을 저장했습니다 (사진 › TubeDeck)', { action: '폴더 열기', onAction: () => fetch('/api/openfolder?which=snap', { method: 'POST' }) });
+    } catch (e) { toast('장면을 저장하지 못했습니다: ' + e.message, { err: true }); }
+  }
+  // ---- 소리만 듣기 ----
+  async toggleAudioOnly() {
+    S.audioOnly = !S.audioOnly; saveSettings({ audioOnly: S.audioOnly });
+    const t = this.v.currentTime, playing = !this.v.paused;
+    this.el.classList.add('loading');
+    await this.startEngine(t);
+    this.applyGain();
+    if (playing) this.play();
+    this.toastIn(S.audioOnly ? '소리만 듣기 (화면 끔)' : '영상 다시 보기');
+  }
+  // ---- 음량 평준화: 유튜브가 알려 주는 원래 음량(LUFS)을 -14에 맞춤 ----
+  applyGain() {
+    if (this.mode !== 'main') return;
+    const L = this.info && this.info.loudness;
+    const db = S.normalize && typeof L === 'number' ? Math.max(-12, Math.min(6, -14 - L)) : 0;
+    this.gainDb = db;
+    if (!this.actx) {
+      if (!db) return; // 필요할 때만 오디오 처리 연결
+      if (!this.audioGraph()) return;
+    }
+    if (this.actx.state === 'suspended') this.actx.resume().catch(() => { });
+    this.gain.gain.setTargetAtTime(Math.pow(10, db / 20), this.actx.currentTime, 0.05);
+  }
+  // 소리 처리 연결: 영상 → 음량 → 리미터 → 스피커 (+ 소리 크기 측정)
+  audioGraph() {
+    if (this.actx) return true;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.actx = new AC();
+      const src = this.actx.createMediaElementSource(this.v);
+      this.gain = this.actx.createGain();
+      const lim = this.actx.createDynamicsCompressor();
+      lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.25;
+      src.connect(this.gain); this.gain.connect(lim); lim.connect(this.actx.destination);
+      this.analyser = this.actx.createAnalyser(); this.analyser.fftSize = 2048;
+      this.gain.connect(this.analyser);
+      this.v.addEventListener('play', () => { clearTimeout(this._idleT); if (this.actx.state === 'suspended') this.actx.resume(); });
+      // 멈춘 동안에는 소리 장치를 놓아 줌 (계속 '무음'이 나가면 블루투스 이어폰이 재생 중으로 알고 ⏯ 에 '멈춤'만 보냄)
+      this.v.addEventListener('pause', () => {
+        clearTimeout(this._idleT);
+        this._idleT = setTimeout(() => { if (this.actx && this.v.paused && this.actx.state === 'running') this.actx.suspend().catch(() => { }); }, 1500);
+      });
+      return true;
+    } catch (e) { console.warn('audio graph', e); this.actx = null; return false; }
+  }
+  // ---- 소리 없음 감지 ----
+  // 몇몇 영상(음악 모음 등)은 빠른 재생 방식(HLS)의 소리가 비어 있음. 화면은 나오는데 6초 넘게 완전히 조용하면
+  // 다른 방식(DASH)으로 같은 자리부터 다시 불러오고, 그 영상은 다음에도 처음부터 그 방식으로 틂
+  silenceWatch() {
+    clearInterval(this._sw); this._sw = null;
+    if (this.mode !== 'main' || !this.isHls() || !this.info || this.info.live || this.forceDash || this.fam === 'audio') return;
+    if (!this.audioGraph() || !this.analyser) return;
+    const an = this.analyser, buf = new Float32Array(an.fftSize);
+    let quiet = 0, lastT = -1;
+    this._sw = setInterval(() => {
+      const v = this.v;
+      if (!this.eng || !this.isHls() || this.forceDash) { clearInterval(this._sw); this._sw = null; return; }
+      const moving = v.currentTime !== lastT; lastT = v.currentTime;
+      if (v.paused || v.seeking || !moving || v.muted || v.volume === 0 || this.actx.state !== 'running') { quiet = 0; return; }
+      an.getFloatTimeDomainData(buf);
+      let peak = 0; for (let i = 0; i < buf.length; i++) { const a = Math.abs(buf[i]); if (a > peak) peak = a; }
+      quiet = peak < 1e-4 ? quiet + 1 : 0;
+      if (quiet >= 6) {
+        clearInterval(this._sw); this._sw = null;
+        console.warn('silent audio → dash');
+        Player.dashIds.add(this.info.id);
+        this.toastIn('소리가 나오지 않아 다른 방식으로 다시 불러와요', 3000);
+        this.engFail('소리 없음');
+      }
+    }, 1000);
+  }
+  // 소리 문제로 다른 방식으로 바꾸기 (메뉴)
+  switchWay() {
+    if (!this.info) return;
+    const id = this.info.id;
+    if (this.isHls()) { Player.dashIds.add(id); this.toastIn('다른 방식으로 다시 불러와요', 2000); this.engFail('직접 바꿈'); return; }
+    Player.dashIds.delete(id); this.forceDash = false;
+    const t = this.v.currentTime, playing = !this.v.paused;
+    this.toastIn('기본 방식으로 다시 불러와요', 2000);
+    this.startEngine(t).then(() => { this.setupCaptions(); if (playing) this.play(); });
+  }
+  // ---- 키보드 미디어 키·Windows 재생 표시 ----
+  mediaSession() {
+    if (this.mode !== 'main' || !('mediaSession' in navigator) || !this.meta) return;
+    const m = this.meta, ms = navigator.mediaSession;
+    try {
+      ms.metadata = new MediaMetadata({ title: m.title || (this.info && this.info.title) || '', artist: m.channel || (this.info && this.info.channel) || '', album: 'TubeDeck',
+        artwork: [{ src: m.thumb || ('https://i.ytimg.com/vi/' + m.id + '/hqdefault.jpg'), sizes: '480x360', type: 'image/jpeg' }] });
+      const set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { } };
+      set('play', () => mediaBtn('play', this));
+      set('pause', () => mediaBtn('pause', this));
+      set('nexttrack', () => this.o.onNext && this.o.onNext());
+      set('previoustrack', () => { if (this.v.currentTime > 5 || !this.o.onPrev) this.seek(0); else this.o.onPrev(); });
+      set('seekbackward', (d) => this.seek(this.v.currentTime - ((d && d.seekOffset) || 10)));
+      set('seekforward', (d) => this.seek(this.v.currentTime + ((d && d.seekOffset) || 10)));
+      set('seekto', (d) => this.seek(d.seekTime));
+    } catch (e) { }
+  }
+
+  // 진행 막대 위 미리보기 장면
+  sbHTML(t) {
+    const sb = this.sb; if (!sb || !sb.urls || !sb.urls.length) return '';
+    const per = sb.cols * sb.rows;
+    let idx = Math.floor(t / (sb.interval || 1)); idx = Math.max(0, Math.min(sb.count - 1, idx));
+    const page = Math.floor(idx / per), within = idx % per;
+    const col = within % sb.cols, row = Math.floor(within / sb.cols);
+    // 플레이어 크기에 맞춤 (폰의 작은 플레이어에서 화면 밖으로 나가지 않게): 가로는 플레이어의 1/3, 세로는 절반 이하
+    const W = this.el.clientWidth || 640, H = this.el.clientHeight || 360, tile = this.mode === 'tile';
+    const maxW = Math.min(tile ? 120 : 200, W * 0.34), maxH = Math.min(sb.h > sb.w ? (tile ? 100 : 170) : (tile ? 68 : 113), H * 0.42);
+    const sc = Math.min(maxW / sb.w, maxH / sb.h), dw = Math.round(sb.w * sc), dh = Math.round(sb.h * sc);
+    const url = sb.urls[Math.min(page, sb.urls.length - 1)];
+    // 다음 장 미리 받기
+    if (sb.urls[page + 1] && !this._sbPre?.[page + 1]) { (this._sbPre = this._sbPre || {})[page + 1] = 1; new Image().src = sb.urls[page + 1]; }
+    return `<div class="sbp" style="width:${dw}px;height:${dh}px;background-image:url('${url}');background-size:${sb.w * sb.cols * sc}px ${sb.h * sb.rows * sc}px;background-position:-${col * sb.w * sc}px -${row * sb.h * sc}px"></div>`;
+  }
+  chapterAt(t) {
+    let c = null;
+    for (const ch of this.chapters) if (t >= ch.start) c = ch;
+    return c;
+  }
+  tick() {
+    const v = this.v, d = this.duration(), t = v.currentTime;
+    if (!v.paused && v.readyState >= 3 && this.el.classList.contains('loading') && !v.seeking) this.el.classList.remove('loading');
+    if (!this.dragging) this.drawPlayed(d ? t / d : 0);
+    if (this.info && this.info.live) {
+      this.liveCtl(d, t);
+    } else {
+      this.$('.tc').textContent = fmtTime(t);
+      this.$('.td').textContent = d ? ' / ' + fmtTime(d) : '';
+    }
+    const ch = this.chapterAt(t);
+    const cn = this.$('.chapName'); const nt = ch ? ch.title : '';
+    if (cn.textContent !== nt) { cn.textContent = nt; this.o.onChapter && this.o.onChapter(ch); }
+    if (this.mode === 'main') this.checkSponsor(t);
+    if (this.ab && this.ab.b !== undefined && t >= this.ab.b) this.seek(this.ab.a, false);
+    if (this.mode === 'main' && navigator.mediaSession && d && isFinite(d) && (!this._msT || performance.now() - this._msT > 5000)) {
+      this._msT = performance.now();
+      try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(t, d), playbackRate: v.playbackRate || 1 }); } catch (e) { }
+    }
+    this.o.onTime && this.o.onTime(t, d);
+  }
+  tickBuf() {
+    const v = this.v, d = this.duration(), b = v.buffered;
+    let end = 0;
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + 0.5 && b.end(i) > end) end = b.end(i);
+    this.$('.buf').style.width = (d ? Math.min(1, end / d) * 100 : 0) + '%';
+  }
+  drawPlayed(f) {
+    this.$('.played').style.width = f * 100 + '%';
+    this.$('.knob').style.left = f * 100 + '%';
+    this.tickBuf();
+  }
+  renderRail() {
+    const d = (this.info && this.info.duration) || 0;
+    const gaps = this.$('.gaps'), segs = this.$('.segs');
+    gaps.innerHTML = ''; segs.innerHTML = '';
+    if (!d) return;
+    for (const c of this.chapters.slice(1)) { const g = document.createElement('div'); g.className = 'gap'; g.style.left = (c.start / d * 100) + '%'; gaps.appendChild(g); }
+    if (this.ab) { const g = document.createElement('div'); g.className = 'seg ab'; const b = this.ab.b !== undefined ? this.ab.b : this.ab.a + d * 0.004; g.style.left = (this.ab.a / d * 100) + '%'; g.style.width = Math.max(0.4, (b - this.ab.a) / d * 100) + '%'; segs.appendChild(g); }
+    for (const s of this.sponsor) { const g = document.createElement('div'); g.className = 'seg ' + s.cat; g.style.left = (s.start / d * 100) + '%'; g.style.width = Math.max(0.3, (s.end - s.start) / d * 100) + '%'; g.title = SB_NAMES[s.cat] || s.cat; segs.appendChild(g); }
+  }
+
+  // ---------- 설정 메뉴 ----------
+  openMenu(page) {
+    this.closeMenu();
+    const m = document.createElement('div'); m.className = 'menu';
+    const v = this.v;
+    const add = (html, fn, cls) => { const d = document.createElement('div'); d.className = 'mi' + (cls ? ' ' + cls : ''); d.innerHTML = html; d.onclick = (e) => { e.stopPropagation(); fn(); }; m.appendChild(d); return d; };
+    const head = (t) => { const d = document.createElement('div'); d.className = 'mh'; d.innerHTML = ic('chevL', 'sm') + t; d.onclick = (e) => { e.stopPropagation(); this.openMenu('root'); }; m.appendChild(d); };
+    if (page === 'root') {
+      const ql = this.prefQ === 'auto' || !this.prefQ ? '자동 (' + this.qLabel() + ')' : this.qLabel();
+      add(`${ic('hd')}화질<span class="k">${ql}</span>`, () => this.openMenu('quality'));
+      add(`${ic('speed')}재생 속도<span class="k">${v.playbackRate === 1 ? '보통' : v.playbackRate + 'x'}</span>`, () => this.openMenu('speed'));
+      const la = (this.info && this.info.localAudio) || [];
+      if (la.length > 1) add(`${ic('lang')}소리 트랙<span class="k">${esc((la.find(a => a.i === (this.info.aidx || 0)) || la[0]).name.split(' · ')[0])}</span>`, () => this.openMenu('laudio'));
+      const at = this.audioTracks();
+      if (at.length > 1) add(`${ic('lang')}오디오 언어<span class="k">${esc((at.find(a => a.on) || at[0]).name)}</span>`, () => this.openMenu('audio'));
+      if (this.mode === 'main' && this.info && (this.info.captions || []).length)
+        add(`${ic('cc')}자막<span class="k">${this.capCur ? esc(this.capCur.name) : '사용 안 함'}</span>`, () => this.openMenu('cc'));
+      if (this.mode === 'main' && typeof Watch !== 'undefined' && Watch.player === this && Watch.deckIt && this.info && Watch.deckIt.id === this.info.id && !this.info.local)
+        add(`${ic('deck')}멀티뷰에 추가<span class="k">${Deck.count()}/${Deck.max}</span>`, () => { this.closeMenu(); Watch.addToDeck(); });
+      if (this.mode === 'main' && this.info && !this.info.live) {
+        add(`${ic('loop')}반복 재생<span class="k">${v.loop ? '켜짐' : '꺼짐'}</span>`, () => { v.loop = !v.loop; this.openMenu('root'); });
+        if (this.sponsor.length) add(`${ic('skip')}협찬 구간<span class="k">${this.sponsor.length}곳 건너뜀</span>`, () => { });
+      }
+      if (this.mode === 'main' && this.info && !this.info.live) {
+        const abK = !this.ab ? '꺼짐' : this.ab.b === undefined ? 'A ' + fmtTime(this.ab.a) + ' → B?' : fmtTime(this.ab.a) + ' ~ ' + fmtTime(this.ab.b);
+        add(`${ic('replay')}구간 반복 (A-B)<span class="k">${abK}</span>`, () => { this.abStep(); this.closeMenu(); });
+      }
+      if (this.mode === 'main' && this.info && this.info.hlsMaster && !this.info.live)
+        add(`${ic('headphones')}소리만 듣기<span class="k">${S.audioOnly ? '켜짐' : '꺼짐'}</span>`, () => { this.closeMenu(); this.toggleAudioOnly(); });
+      if (this.mode === 'main' && this.info && this.info.loudness !== undefined)
+        add(`${ic('tune')}음량 평준화<span class="k">${S.normalize ? '켜짐' + (this.gainDb ? ' (' + (this.gainDb > 0 ? '+' : '') + this.gainDb.toFixed(1) + 'dB)' : '') : '꺼짐'}</span>`, () => { S.normalize = !S.normalize; saveSettings({ normalize: S.normalize }); this.applyGain(); this.openMenu('root'); });
+      if (this.mode === 'main' && this.info && this.info.offline)
+        add(`${ic('refresh')}보관본 대신 온라인으로<span class="k">${this.forceOnline ? '온라인' : '보관본'}</span>`, () => { this.closeMenu(); this.forceOnline = !this.forceOnline; const t = v.currentTime; this.startEngine(t).then(() => this.play()); });
+      if (this.mode === 'main' && this.info && !this.info.live && (this.isHls() || this.forceDash) && !(this.cur && (this.cur.audio || this.cur.offline)))
+        add(`${ic('volHigh')}소리가 안 나와요<span class="k">${this.isHls() ? '다른 방식으로 재생' : '기본 방식으로 되돌리기'}</span>`, () => { this.closeMenu(); this.switchWay(); });
+      if (this.mode === 'main' && !(this.cur && this.cur.audio))
+        add(`${ic('camera')}장면 저장<span class="k">S</span>`, () => { this.closeMenu(); this.snapshot(); });
+      add(`${ic('chart')}재생 정보`, () => { this.toggleStats(); this.closeMenu(); });
+    } else if (page === 'quality') {
+      head('화질');
+      const auto = this.prefQ === 'auto' || !this.prefQ;
+      add('자동' + (auto ? ` <span class="k">${this.qLabel()}</span>` : ''), () => { this.setQuality('auto'); this.closeMenu(); }, auto ? 'on' : '');
+      const curH = this.qHeight();
+      for (const o of this.qualityOptions()) {
+        add(`${o.label}${o.tag ? ` <span class="k">${o.tag}</span>` : ''}`, () => { this.setQuality(String(o.h)); this.closeMenu(); }, !auto && curH === o.h ? 'on' : '');
+      }
+    } else if (page === 'audio') {
+      head('오디오 언어');
+      for (const a of this.audioTracks()) add(esc(a.name), () => { this.eng.hls.audioTrack = a.id; this.toastIn('오디오: ' + a.name); this.closeMenu(); }, a.on ? 'on' : '');
+    } else if (page === 'laudio') {
+      head('소리 트랙');
+      for (const a of (this.info.localAudio || [])) add(esc(a.name), () => {
+        this.closeMenu();
+        const t = v.currentTime, id = this.info.id;
+        this.toastIn('소리 트랙을 바꾸는 중…', 2500);
+        API.get('/api/play?id=' + encodeURIComponent(id) + '&a=' + a.i).then(ni => { this.info = ni; return this.startEngine(t); }).then(() => { this.setupCaptions(); this.play(); }).catch(e => this.showErr(e.message));
+      }, a.i === (this.info.aidx || 0) ? 'on' : '');
+    } else if (page === 'speed') {
+      head('재생 속도');
+      SPEEDS.forEach(s => add(s === 1 ? '보통' : s + 'x', () => { v.playbackRate = s; this.closeMenu(); }, v.playbackRate === s ? 'on' : ''));
+    } else if (page === 'cc') {
+      head('자막');
+      add('사용 안 함', () => { this.setupCaptions(null); S.captions = false; if (this.info && this.info.local) this.localCapOff = true; saveSettings({ captions: false }); this.closeMenu(); }, !this.capCur ? 'on' : '');
+      for (const c of this.info.captions) add(esc(c.name), () => {
+        S.captions = true; S.captionLang = c.lang.replace('-orig', ''); saveSettings({ captions: true, captionLang: S.captionLang });
+        this.setupCaptions(c); this.closeMenu();
+      }, this.capCur && this.capCur.url === c.url ? 'on' : '');
+    }
+    this.el.appendChild(m);
+    this.menuEl = m; this.menuOpen = true; this.ui();
+    // PC: 마우스를 메뉴(와 ⚙ 버튼)에서 멀리 옮기면 잠시 뒤 저절로 닫힘 (⋮ 메뉴와 같게)
+    if (!window.TDAndroid) {
+      const btn = this.$('.b-set');
+      this._menuMove = (e) => {
+        if (this.menuEl !== m) return;
+        const near = (el, pad) => { if (!el || !el.isConnected) return false; const r = el.getBoundingClientRect(); return e.clientX > r.left - pad && e.clientX < r.right + pad && e.clientY > r.top - pad && e.clientY < r.bottom + pad; };
+        if (near(m, 48) || near(btn, 24)) { clearTimeout(this._menuAwayT); this._menuAwayT = null; return; }
+        if (!this._menuAwayT) this._menuAwayT = setTimeout(() => { this._menuAwayT = null; if (this.menuEl === m) this.closeMenu(); }, 450);
+      };
+      document.addEventListener('mousemove', this._menuMove, { passive: true });
+    }
+  }
+  closeMenu() {
+    if (this._menuMove) { document.removeEventListener('mousemove', this._menuMove); this._menuMove = null; }
+    clearTimeout(this._menuAwayT); this._menuAwayT = null;
+    const was = this.menuOpen;
+    if (this.menuEl) this.menuEl.remove(); this.menuEl = null; this.menuOpen = false;
+    if (was) this.ui(); // 메뉴를 닫으면 잠시 뒤 조작 막대도 사라지게
+  }
+  toggleStats() {
+    const box = this.$('.statsBox'), b = box.querySelector('.stT');
+    const x = box.querySelector('.stX');
+    if (!x.onclick) x.onclick = (e) => { e.stopPropagation(); e.preventDefault(); if (box.classList.contains('on')) this.toggleStats(); };
+    ['pointerdown', 'touchstart', 'dblclick'].forEach(ev => x.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
+    if (box.classList.toggle('on')) {
+      const upd = () => {
+        const v = this.v, q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {};
+        const c = this.cur || {};
+        b.textContent = [
+          `영상 ID     ${this.info ? this.info.id : ''}`,
+          `화면        ${v.videoWidth}x${v.videoHeight}`,
+          `형식        ${this.isHls() ? 'HLS ' + (this.fam || '') + ' ' + this.qLabel() + (this.eng.auto() ? ' (자동)' : '') : (c.mime || (c.compat ? '호환 단일 파일' : ''))}`,
+          `소리        ${this.info && this.info.audio && this.info.audio[0] ? this.info.audio[0].mime + ' ' + Math.round(this.info.audio[0].kbps) + 'kbps' : ''}`,
+          `버퍼        ${this.eng ? this.eng.bufferedAhead().toFixed(1) : 0}초`,
+          `받는 속도   ${this.eng ? Math.round(this.eng.kbps()) : 0} kbps`,
+          `버린 프레임 ${q.droppedVideoFrames || 0} / ${q.totalVideoFrames || 0}`,
+        ].concat(this.liveStats()).join('\n');
+        this.fitStats();
+      };
+      upd(); this.statsTimer = setInterval(upd, 1000);
+    } else clearInterval(this.statsTimer);
+  }
+
+  // ---------- 다음 영상 카운트다운 ----------
+  showNext(item, secs, go, cancel) {
+    const o = this.$('.nextOv');
+    o.innerHTML = `<div class="cnt">다음 동영상 <b class="n">${secs}</b>초 후 재생</div>
+      <div class="nx"><img src="${esc(item.thumb || '')}"><div><div class="nt">${esc(item.title)}</div><div class="st">${esc(item.channel || '')}</div></div></div>
+      <div style="display:flex;gap:10px;margin-top:6px"><button class="btn">취소</button><button class="btn pri">${ic('play')}지금 재생</button></div>`;
+    o.classList.add('on');
+    let n = secs;
+    const [bc, bp] = o.querySelectorAll('button');
+    const stop = () => { clearInterval(this.nextT); o.classList.remove('on'); };
+    bc.onclick = (e) => { e.stopPropagation(); stop(); cancel && cancel(); };
+    bp.onclick = (e) => { e.stopPropagation(); stop(); go(); };
+    this.nextT = setInterval(() => { n--; o.querySelector('.n').textContent = n; if (n <= 0) { stop(); go(); } }, 1000);
+  }
+  hideNext() { clearInterval(this.nextT); this.$('.nextOv').classList.remove('on'); }
+
+  // ---------- 끝난 뒤 화면: 다시 보기 + 추천 영상 (유튜브 앱처럼) ----------
+  showEnd(items, onPick) {
+    const o = this.$('.endOv'); if (!o) return;
+    this.setIcon('.b-play', 'replay'); this.setIcon('.m-play', 'replay');
+    items = (items || []).slice(0, 12);
+    o.innerHTML = `<button class="btn sm white eRe">${ic('replay', 'sm')}다시 보기</button>
+      <div class="eWrap"><div class="eRow hscroll">${items.map((it, i) => `<div class="eCard" data-i="${i}">
+        <div class="eTh"><img src="${esc(it.thumb || hq(it.id))}" loading="lazy" alt="">${it.duration ? `<span class="eDur">${esc(it.duration)}</span>` : ''}</div>
+        <div class="eT">${esc(it.title || '')}</div><div class="eS">${esc([it.channel, it.views].filter(Boolean).join(' • '))}</div></div>`).join('')}</div></div>`;
+    const row = o.querySelector('.eRow');
+    o.querySelector('.eRe').onclick = (e) => { e.stopPropagation(); this.hideEnd(); const sb = this.$('.statsBox'); if (sb.classList.contains('on')) this.toggleStats(); this.seek(0); this.play(); };
+    row.querySelectorAll('.eCard').forEach(c => c.onclick = (e) => { e.stopPropagation(); const it = items[+c.dataset.i]; if (it && onPick) onPick(it); });
+    o.classList.toggle('noItems', !items.length);
+    o.classList.add('on');
+    if (typeof hScroll === 'function') hScroll(row); // 넘칠 때만 양쪽에 형광 ‹ ›
+    row.addEventListener('click', (e) => { if (e.target.closest('.hsBtn')) e.stopPropagation(); });
+    this.ui();
+  }
+  hideEnd() {
+    const o = this.$('.endOv'); if (!o || !o.classList.contains('on')) return;
+    o.classList.remove('on'); o.innerHTML = '';
+    if (this.v.paused) { this.setIcon('.b-play', 'play'); this.setIcon('.m-play', 'play'); }
+  }
+
+  // ---------- 키보드 (영상 보기 화면에서) ----------
+  key(e) {
+    const v = this.v, k = e.key;
+    const d = this.duration();
+    switch (k) {
+      case ' ': case 'k': case 'K': this.toggle(); break;
+      case 'ArrowLeft': this.seek(v.currentTime - 5); this.toastIn('-5초', 600); break;
+      case 'ArrowRight': this.seek(v.currentTime + 5); this.toastIn('+5초', 600); break;
+      case 'j': case 'J': this.seek(v.currentTime - 10); this.toastIn('-10초', 600); break;
+      case 'l': case 'L': this.seek(v.currentTime + 10); this.toastIn('+10초', 600); break;
+      case 'ArrowUp': v.muted = false; v.volume = Math.min(1, v.volume + 0.05); S.volume = v.volume; saveSettingsLater({ volume: v.volume }); this.toastIn('볼륨 ' + Math.round(v.volume * 100) + '%', 700); break;
+      case 'ArrowDown': v.volume = Math.max(0, v.volume - 0.05); S.volume = v.volume; saveSettingsLater({ volume: v.volume }); this.toastIn('볼륨 ' + Math.round(v.volume * 100) + '%', 700); break;
+      case 'm': case 'M': v.muted = !v.muted; this.toastIn(v.muted ? '음소거' : '소리 켬', 700); break;
+      case 'f': case 'F': this.toggleFS(); break;
+      case 'c': case 'C': this.toggleCaptions(); break;
+      case 't': case 'T': this.o.onTheater && this.o.onTheater(); break;
+      case 'i': case 'I': this.togglePiP(); break;
+      case 'r': case 'R': if (this.info && !this.info.live) this.abStep(); break;
+      case 's': case 'S': this.snapshot(); break;
+      case '>': v.playbackRate = SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(v.playbackRate) + 1)] || 1; break;
+      case '<': v.playbackRate = SPEEDS[Math.max(0, SPEEDS.indexOf(v.playbackRate) - 1)] || 1; break;
+      case 'Home': this.seek(0); break;
+      case 'End': this.seek(d - 1); break;
+      case ',': if (v.paused) this.seek(v.currentTime - 1 / 30); break;
+      case '.': if (v.paused) this.seek(v.currentTime + 1 / 30); break;
+      case 'N': if (e.shiftKey) { this.o.onNext && this.o.onNext(); break; } return false;
+      case 'P': if (e.shiftKey) { this.o.onPrev && this.o.onPrev(); break; } return false;
+      default:
+        if (/^[0-9]$/.test(k) && d) { this.seek(d * (+k) / 10); break; }
+        return false;
+    }
+    this.ui();
+    return true;
+  }
+}
+
+// 빠른 재생 방식(HLS)에서 소리가 비었던 영상 목록 — 다음에도 처음부터 다른 방식(DASH)으로 틂
+Player.dashIds = (() => {
+  let a = [];
+  try { a = JSON.parse(localStorage.getItem('td.dashIds') || '[]'); } catch (e) { }
+  const set = new Set(Array.isArray(a) ? a : []);
+  const save = () => { try { localStorage.setItem('td.dashIds', JSON.stringify([...set].slice(-300))); } catch (e) { } };
+  return { has: id => set.has(id), add: id => { set.delete(id); set.add(id); save(); }, delete: id => { set.delete(id); save(); } };
+})();
