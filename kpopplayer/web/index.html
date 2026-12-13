@@ -1900,8 +1900,10 @@ if ('mediaSession' in navigator){
   try { ms.setActionHandler('seekto', d => { if (canSeek()){ A[ai].currentTime = d.seekTime; syncLyrics(true); } }); } catch(e){}
   ms.setActionHandler('stop', () => A[ai].pause());
   // 앞으로·뒤로 감기 버튼 (일부 이어폰·자동차): 10초씩
-  try { ms.setActionHandler('seekbackward', d => seekBy(-((d && d.seekOffset) || 10))); } catch(e){}
-  try { ms.setActionHandler('seekforward', d => seekBy((d && d.seekOffset) || 10)); } catch(e){}
+  if (!window.MMiOS){ // 아이폰은 이게 있으면 잠금 화면의 이전/다음 곡 자리에 10초 버튼이 나옴
+    try { ms.setActionHandler('seekbackward', d => seekBy(-((d && d.seekOffset) || 10))); } catch(e){}
+    try { ms.setActionHandler('seekforward', d => seekBy((d && d.seekOffset) || 10)); } catch(e){}
+  }
   // 재생 상태를 정확히 알려 줌 (곡이 넘어가는 사이 두 플레이어가 바뀌어도 잠금 화면·윈도우 미디어 창의 ⏯ 모양이 맞게)
   A.forEach(a => {
     a.addEventListener('play', actxWake);

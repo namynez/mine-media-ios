@@ -15,19 +15,28 @@ let nativeAudioJS = """
   const voices = [], pend = {}; let seq = 0;
   // 웹 화면이 백그라운드에서도 깨어 있게(다음 곡으로 넘어가게) 소리 없는 소리를 같이 틈. 잠금 화면 정보·버튼은 웹의 미디어 세션이 함
   let keep = null, keepOff = 0;
-  const silent = () => {
-    const rate = 8000, n = rate * 2, b = new Uint8Array(44 + n), dv = new DataView(b.buffer);
+  // 소리 없는 WAV (8kHz 8비트, 1초 8KB). 길이를 지금 곡과 같게 해서 잠금 화면 진행 막대가 곡 위치와 맞게
+  const silent = (sec) => {
+    const rate = 8000, n = rate * sec, b = new Uint8Array(44 + n), dv = new DataView(b.buffer);
     const w = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
     w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
     dv.setUint32(24, rate, true); dv.setUint32(28, rate, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
     b.fill(128, 44);
     return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
   };
+  let lead = null, keepDur = 0, keepUrl = '';
   const keepSync = () => {
     const on = voices.some(v => v && !v.paused);
     clearTimeout(keepOff);
     if (on) {
-      if (!keep) { keep = new Audio(silent()); keep.loop = true; }
+      const v = lead && !lead.paused ? lead : voices.find(x => x && !x.paused);
+      const want = v && isFinite(v.duration) && v.duration > 0 ? Math.ceil(v.duration) + 1 : 2;
+      if (!keep) { keep = new Audio(); keep.loop = true; }
+      if (want !== keepDur) {
+        if (keepUrl) URL.revokeObjectURL(keepUrl);
+        keepUrl = silent(Math.min(want, 1800)); keepDur = want; keep.src = keepUrl;
+      }
+      if (v && isFinite(v.duration) && Math.abs(keep.currentTime - v.currentTime) > 1) { try { keep.currentTime = v.currentTime; } catch (e) { } }
       if (keep.paused) keep.play().catch(() => { });
     } else if (keep && !keep.paused) keepOff = setTimeout(() => { if (!voices.some(v => v && !v.paused)) keep.pause(); }, 3000); // 곡 넘김(멈춤→재생) 사이에 끊지 않게
     try { navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; } catch (e) { }
@@ -56,7 +65,7 @@ let nativeAudioJS = """
     load() { if (!this._src) post({ op: 'src', i: this.i, url: '' }); }
     play() {
       if (!this._src) return Promise.reject(new DOMException('no source', 'NotSupportedError'));
-      if (this.paused) { this.paused = false; this.ended = false; this._at = performance.now(); post({ op: 'play', i: this.i }); this._fire('play'); keepSync(); }
+      if (this.paused) { this.paused = false; this.ended = false; this._at = performance.now(); lead = this; post({ op: 'play', i: this.i }); this._fire('play'); keepSync(); }
       return Promise.resolve();
     }
     pause() { if (!this.paused) { this._t = this.currentTime; this.paused = true; post({ op: 'pause', i: this.i }); this._fire('pause'); keepSync(); } }
@@ -65,7 +74,7 @@ let nativeAudioJS = """
       const t = this._t + (performance.now() - this._at) / 1000;
       return isFinite(this.duration) ? Math.min(t, this.duration) : t;
     }
-    set currentTime(v) { v = Math.max(0, +v || 0); this._t = v; this._at = performance.now(); post({ op: 'seek', i: this.i, t: v }); this._fire('seeking'); }
+    set currentTime(v) { v = Math.max(0, +v || 0); this._t = v; this._at = performance.now(); post({ op: 'seek', i: this.i, t: v }); this._fire('seeking'); if (!this.paused) keepSync(); }
     get volume() { return this._vol; }
     set volume(v) { this._vol = Math.max(0, Math.min(1, +v || 0)); post({ op: 'vol', i: this.i, v: this.muted ? 0 : this._vol }); this._fire('volumechange'); }
     canPlayType() { return 'maybe'; }
@@ -84,8 +93,8 @@ let nativeAudioJS = """
       if (d.live) a.duration = Infinity;
       if ('t' in d) { a._t = d.t; a._at = performance.now(); }
       if ('buf' in d) a._buf = d.buf;
-      if (t === 'loadedmetadata') { a.readyState = 1; a._fire('durationchange'); a._fire('loadedmetadata'); a.readyState = 4; a._fire('canplay'); a._fire('canplaythrough'); a._fire('progress'); return; }
-      if (t === 'playing') { a.readyState = 4; a._at = performance.now(); }
+      if (t === 'loadedmetadata') { setTimeout(keepSync, 0); a.readyState = 1; a._fire('durationchange'); a._fire('loadedmetadata'); a.readyState = 4; a._fire('canplay'); a._fire('canplaythrough'); a._fire('progress'); return; }
+      if (t === 'playing') { a.readyState = 4; a._at = performance.now(); keepSync(); }
       if (t === 'ended') { a.paused = true; a.ended = true; if (isFinite(a.duration)) a._t = a.duration; keepSync(); }
       if (t === 'error') { a.error = { code: d.code || 4, message: d.msg || '' }; a.networkState = 3; a.paused = true; keepSync(); }
       if (t === 'waiting') a.readyState = 2;
