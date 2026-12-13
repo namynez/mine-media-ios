@@ -222,6 +222,11 @@ function bindCard(el, it) {
       // 아이폰: 카드를 한 번 누르면 나오는 [바로 보기]·[미리보기]·[멀티뷰]
       const ib = window.TDiOS && a.closest('.iosBar');
       if (ib) {
+        if (act === 'later') { // 나중에 볼 동영상 (버튼 줄은 그대로)
+          toggleLater(it);
+          a.classList.toggle('done', LATER.has(it.id)); a.innerHTML = ic(LATER.has(it.id) ? 'check' : 'later', 'sm');
+          return;
+        }
         if (act === 'snd') { // 미리보기 소리 (버튼 줄은 그대로)
           Preview.muted = !(Preview.muted !== false);
           a.innerHTML = ic(Preview.muted ? 'volOff' : 'volHigh', 'sm');
@@ -254,6 +259,7 @@ function bindCard(el, it) {
       const pv = can ? `<button data-a="pv">${ic('tv', 'sm')}<span>미리보기</span></button>` : '';
       const snd = can ? `<button data-a="snd" class="iosSnd" title="미리보기 소리 켜기/끄기">${ic(Preview.muted !== false ? 'volOff' : 'volHigh', 'sm')}</button>` : '';
       el.querySelector('.thumb').appendChild(h(`<div class="iosBar"><div class="iosBtns"><button data-a="go">${ic('play', 'sm')}<span>바로 보기</span></button>${pv}</div>`
+        + `<button data-a="later" class="iosLater${LATER.has(it.id) ? ' done' : ''}" title="나중에 볼 동영상">${ic(LATER.has(it.id) ? 'check' : 'later', 'sm')}</button>`
         + `<button data-a="deck" class="iosDeck" title="멀티뷰에 추가">${ic('deck', 'sm')}</button>${snd}</div>`));
       return;
     }

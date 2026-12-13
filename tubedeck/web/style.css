@@ -1722,9 +1722,10 @@ html.android .pl.tile.needplay .bigplay{display:grid!important}
 /* 아이폰: 카드를 한 번 누르면 나오는 버튼 줄 */
 .thumb .iosBar{position:absolute;inset:0;background:rgba(0,0,0,.5);z-index:6;border-radius:inherit}
 .iosBar .iosBtns{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:8px}
-.iosBar .iosDeck,.iosBar .iosSnd{position:absolute;right:8px;min-width:0;width:34px;height:34px;padding:0;border-radius:50%;background:#000a;display:grid;place-items:center}
-.iosBar .iosDeck{top:8px}.iosBar .iosSnd{bottom:8px}
-.iosBar .iosDeck svg,.iosBar .iosSnd svg{width:17px;height:17px}
+.iosBar .iosLater,.iosBar .iosDeck,.iosBar .iosSnd{position:absolute;right:8px;min-width:0;width:34px;height:34px;padding:0;border-radius:50%;background:#000a;display:grid;place-items:center}
+.iosBar .iosLater{top:8px}.iosBar .iosDeck{top:48px}.iosBar .iosSnd{bottom:8px}
+.iosBar .iosLater.done{color:var(--ok)}
+.iosBar .iosLater svg,.iosBar .iosDeck svg,.iosBar .iosSnd svg{width:17px;height:17px}
 /* 아이폰: 마우스 올리면 나오는 버튼(나중에 볼 동영상 등)이 첫 터치를 가로채서 숨김 */
 .tdios .hov{display:none!important}
 .iosBar button{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:66px;padding:8px 10px;border-radius:12px;background:rgba(18,18,26,.88);color:#fff;border:1px solid rgba(255,255,255,.2);font-size:12px;font-weight:600}
