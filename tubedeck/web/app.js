@@ -1270,7 +1270,7 @@ const Views = {
       <div class="setRow"><div class="sl"><b>검색 기록 지우기</b></div><button class="btn clrS">${ic('trash')}지우기</button></div>
     </div>
     <div class="setCard"><h2>정보</h2>
-      <div class="setRow"><div class="sl"><b>TubeDeck ${window.TDAppVer ? 'iOS ' + esc(TDAppVer) + ' (엔진 ' + esc(TOOLS.appVersion || '') + ')' : esc(TOOLS.appVersion || '')}</b><span>© octopusy · 재생 도구 yt-dlp ${esc(TOOLS.version || '-')} · ${esc(TOOLS.status || '')}</span></div><button class="btn upd">${ic('refresh')}재생 도구 업데이트</button></div>
+      <div class="setRow"><div class="sl"><b>${esc(tdVerLine())}</b><span>© octopusy · 재생 도구 yt-dlp ${esc(TOOLS.version || '-')} · ${esc(TOOLS.status || '')}</span></div><button class="btn upd">${ic('refresh')}재생 도구 업데이트</button></div>
       <div class="setRow"><div class="sl"><b>단축키</b><span>영상: Space/K 재생·멈춤 · ←/→ 5초 · J/L 10초 · ↑/↓ 볼륨 · M 음소거 · F 전체 화면 · T 극장 모드 · C 자막 · I 작은 창 · Shift+N 다음 · 0~9 위치 이동<br>R 구간 반복 · S 장면 저장<br>멀티뷰: 1~9 그 칸 소리 · Space 모두 재생/멈춤 · A 소리 모드 전환<br>어디서나: / 검색</span></div></div>
     </div>`;
     const xb = v.querySelector('.xferBtn'); if (xb) xb.onclick = () => Xfer.open();
@@ -1776,3 +1776,12 @@ fetch('/api/version', { cache: 'no-store' }).then(r => r.ok ? r.text() : '').the
 
 // 재생 라이브러리(hls.js)는 한가할 때 미리 불러 둠 (첫 미리보기·첫 재생이 빨리 뜨게)
 window.addEventListener('load', () => setTimeout(() => (window.requestIdleCallback || setTimeout)(() => Engine.preload && Engine.preload()), 2500));
+
+// 설정의 버전 줄: '앱 이름 플랫폼 앱버전 (엔진 엔진버전)' — 아이폰·안드로이드·PC 같은 모양
+function tdVerLine() {
+  const eng = TOOLS.appVersion || '';
+  let plat = 'PC', app = eng;
+  if (window.TDAppVer) { plat = 'iOS'; app = TDAppVer; }
+  else if (window.TDAndroid) { plat = 'Android'; try { app = (TDAndroid.version && TDAndroid.version()) || '?'; } catch (e) { app = '?'; } }
+  return 'TubeDeck ' + plat + ' ' + app + (eng ? ' (엔진 ' + eng + ')' : '');
+}

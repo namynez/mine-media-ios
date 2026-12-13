@@ -2648,7 +2648,7 @@ const Settings = {
         <div class="setRow"><div class="sl2"><b>리스트 백업</b><span>모든 리스트의 곡 목록을 파일로 저장하거나 불러옵니다. (음원은 포함하지 않음)</span></div><button class="bt" id="sExp">백업 저장</button><button class="bt" id="sImp">불러오기</button></div>
         <div class="setRow"><div class="sl2"><b>재생 기록</b><span>‘기록’ 탭의 최근 들은 곡·많이 들은 곡 기록</span></div><button class="bt" id="sHist">기록 지우기</button></div>
       </div>
-      <div class="stActs"><span class="cr">MineMusicPlayer ${APPVER} · © octopusy</span><button class="bt no">닫기</button></div></div>`;
+      <div class="stActs"><span class="cr">MineMusicPlayer PC ${APPVER}${APPVER ? ' (엔진 ' + APPVER + ')' : ''} · © octopusy</span><button class="bt no">닫기</button></div></div>`;
     const close = () => { m.classList.remove('on'); document.removeEventListener('keydown', esc, true); };
     const esc = e => { if (e.key === 'Escape' && m.classList.contains('on') && m.querySelector('.setBox')){ e.preventDefault(); e.stopPropagation(); close(); } };
     document.addEventListener('keydown', esc, true);

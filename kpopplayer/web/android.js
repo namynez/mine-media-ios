@@ -295,7 +295,7 @@
         box.querySelector('#sCellPre').onchange = (e) => setC('cellChartPre', e.target.checked);
         box.querySelector('#sCellDefer').onchange = (e) => setC('cellDefer', e.target.checked);
         box.querySelector('#sCellNotice').onchange = (e) => setC('cellNotice', e.target.checked);
-        const cr = box.querySelector('.cr'); if (cr) { let v = ''; try { v = AND.version(); } catch (e) { } cr.textContent = 'MineMusic ' + (v || APPVER) + ' · © octopusy'; }
+        const cr = box.querySelector('.cr'); if (cr) { let v = ''; try { v = AND.version(); } catch (e) { } cr.textContent = 'MineMusic ' + (window.MMiOS ? 'iOS ' : 'Android ') + (v || '?') + (APPVER ? ' (엔진 ' + APPVER + ')' : '') + ' · © octopusy'; }
       };
     } catch (e) { }
 
