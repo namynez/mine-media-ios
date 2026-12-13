@@ -159,7 +159,7 @@ const IosFS = {
     const old = this.el;
     if (old && old !== el) {
       old.classList.remove('fakeFs');
-      const x = old.querySelector(':scope > .fakeFsX'); if (x) x.remove();
+      old.querySelectorAll(':scope > .fakeFsX, :scope > .fakeFsR').forEach(x => x.remove());
       if (old._fsCb) { const f = old._fsCb; old._fsCb = null; f(false); }
     }
     this.el = el || null;
@@ -170,6 +170,11 @@ const IosFS = {
         const x = h(`<button class="fakeFsX" title="전체보기 끝내기">${ic('close')}</button>`);
         x.onclick = (e) => { e.stopPropagation(); IosFS.set(null); };
         el.appendChild(x);
+      }
+      if (!el.querySelector(':scope > .fakeFsR')) { // 가로·세로 바꾸기
+        const r = h(`<button class="fakeFsR${withX ? ' withX' : ''}" title="가로·세로 바꾸기">${ic('rotate')}</button>`);
+        r.onclick = (e) => { e.stopPropagation(); try { webkit.messageHandlers.td.postMessage({ m: 'rotate', a: [] }); } catch (x) { } setTimeout(() => dispatchEvent(new Event('resize')), 400); };
+        el.appendChild(r);
       }
       el._fsCb = cb || null; if (cb) cb(true);
     }
