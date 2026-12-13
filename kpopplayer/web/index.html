@@ -2065,9 +2065,11 @@ async function setList(id, songsArr, quiet){
   try { await listOp({op: 'set', id, songs: songsArr.map(mySong)}); } catch(e){ toast(e.message); return; }
   const vid = listViewId(id);
   if (queue.id === vid){
-    const curKey = (cur >= 0 && songs[cur]) ? keyOf(songs[cur]) : null;
+    const curSong = (cur >= 0 && songs[cur]) ? songs[cur] : null, curKey = curSong ? keyOf(curSong) : null;
     songs = listSongsOf(id).slice();
     cur = curKey ? songs.findIndex(x => keyOf(x) === curKey) : -1;
+    // 지금 곡을 리스트에서 뺐어도(비우기 포함) 그 곡은 끝까지 재생: 재생 목록 맨 앞에 남겨 둠 (소리·재생 상태가 어긋나지 않게)
+    if (curSong && cur < 0){ songs.unshift(curSong); cur = 0; }
     queuedNext = null;
   }
   if (view.kind === 'my' && view.listId === id){ const st = $('scroller').scrollTop; openList(id); $('scroller').scrollTop = st; }

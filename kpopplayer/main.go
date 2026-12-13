@@ -28,7 +28,7 @@ var hlsJS []byte
 //go:embed web/android.js
 var androidJS []byte
 
-const appVersion = "2.1.10"
+const appVersion = "2.1.11"
 
 // 시험용: MM_TESTPORT 로 포트를 바꿀 수 있음 (PC·폰 엔진을 한 컴퓨터에서 함께 돌려 볼 때)
 var appPort = func() int {

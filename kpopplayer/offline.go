@@ -35,6 +35,7 @@ func pinnedIDs() map[string]bool {
 var (
 	offRunning atomic.Bool
 	offAgain   atomic.Bool
+	offGen     atomic.Int64 // 리스트가 바뀔 때마다 +1 → 돌고 있던 보관은 지금 곡까지만 하고 새 목록으로 다시
 	offBusyMu  sync.Mutex
 	offBusy    = map[string]bool{} // 지금 준비 중인 곡(키)
 )
@@ -43,8 +44,10 @@ var (
 func syncOffline() {
 	if !offRunning.CompareAndSwap(false, true) {
 		offAgain.Store(true)
+		offGen.Add(1)
 		return
 	}
+	gen := offGen.Load()
 	defer func() {
 		offRunning.Store(false)
 		if offAgain.Swap(false) {
@@ -69,6 +72,9 @@ func syncOffline() {
 	}
 	var wg sync.WaitGroup
 	for _, s := range allListSongs() {
+		if offGen.Load() != gen { // 리스트가 바뀜(비우기·빼기·동기화): 남은 곡은 새 목록 기준으로 다시
+			break
+		}
 		if s.Local != "" { // 이미 이 기기에 있는 파일
 			continue
 		}
