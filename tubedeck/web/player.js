@@ -368,6 +368,7 @@ class Player {
 
   // ---- 실시간 방송 따라가기 ----
   liveSeg() { // 영상 조각 길이(초): 유튜브는 지연 '아주 짧게' 1초 · '짧게' 2초 · '보통' 5초 정도
+    if (this.eng && this.eng.native && this.eng.td > 0) return this.eng.td; // 아이폰 재생기
     try { const h = this.eng && this.eng.hls; const lv = h && h.levels && h.levels[Math.max(0, h.currentLevel)]; const td = lv && lv.details && lv.details.targetduration; if (td > 0) return td; } catch (e) { }
     return 2;
   }

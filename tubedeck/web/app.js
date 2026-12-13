@@ -259,8 +259,8 @@ function bindCard(el, it) {
       const pv = can ? `<button data-a="pv">${ic('tv', 'sm')}<span>미리보기</span></button>` : '';
       const snd = can ? `<button data-a="snd" class="iosSnd" title="미리보기 소리 켜기/끄기">${ic(Preview.muted !== false ? 'volOff' : 'volHigh', 'sm')}</button>` : '';
       el.querySelector('.thumb').appendChild(h(`<div class="iosBar"><div class="iosBtns"><button data-a="go">${ic('play', 'sm')}<span>바로 보기</span></button>${pv}</div>`
-        + `<button data-a="later" class="iosLater${LATER.has(it.id) ? ' done' : ''}" title="나중에 볼 동영상">${ic(LATER.has(it.id) ? 'check' : 'later', 'sm')}</button>`
-        + `<button data-a="deck" class="iosDeck" title="멀티뷰에 추가">${ic('deck', 'sm')}</button>${snd}</div>`));
+        + `<div class="iosSide"><button data-a="later" class="iosLater${LATER.has(it.id) ? ' done' : ''}" title="나중에 볼 동영상">${ic(LATER.has(it.id) ? 'check' : 'later', 'sm')}</button>`
+        + `<button data-a="deck" class="iosDeck" title="멀티뷰에 추가">${ic('deck', 'sm')}</button>${snd}</div></div>`));
       return;
     }
     openVideo(it);
@@ -1177,6 +1177,7 @@ const Views = {
       <div class="setRow"><div class="sl"><b>기본 화질</b><span>자동은 창 크기와 화면 배율에 맞춰 고릅니다. 끊기면 자동으로 낮춥니다.</span></div>${sel('quality', qOpts)}</div>
       <div class="setRow"><div class="sl"><b>코덱 우선순위</b><span>H.264는 가장 가볍고 호환성이 좋습니다. AV1은 같은 화질에서 데이터를 덜 씁니다.</span></div>${sel('codec', [['auto', '자동'], ['avc1', 'H.264 우선 (가벼움)'], ['av01', 'AV1 우선 (고효율)']])}</div>
       <div class="setRow"><div class="sl"><b>다음 영상 자동 재생</b><span>영상이 끝나면 5초 뒤 다음 추천 영상(또는 재생목록 다음 영상)을 재생합니다.</span></div>${sw('autoplay')}</div>
+      ${window.TDiOS ? `<div class="setRow"><div class="sl"><b>아이폰 재생 방식</b><span>아이폰 재생기: 가장 안정적 · 웹 재생기: 화질 바꾸기·실시간 따라잡기가 더 세밀하지만 불러오기가 실패할 수 있어요 (다음 영상부터)</span></div>${sel('iosPlayer', [['native', '아이폰 재생기'], ['web', '웹 재생기']])}</div>` : ''}
       <div class="setRow"><div class="sl"><b>실시간 방송 따라가는 거리</b><span>자동: 방송자가 정한 지연 설정(보통·짧게·아주 짧게)에 맞춰 실제 방송에 가깝게 · 안정 우선: 넉넉하게 뒤에서(끊김 가장 적음) · 최대한 가깝게: 끊김이 늘 수 있음</span></div>${sel('liveMode', [['auto', '자동'], ['stable', '안정 우선'], ['close', '최대한 가깝게']])}</div>
       <div class="setRow"><div class="sl"><b>실시간 방송 자동 따라잡기</b><span>늦어지면 살짝 빠르게(1.05배, 소리 높낮이는 그대로) 틀어 따라잡고, 30초 넘게 늦으면 최신 장면으로 건너뜁니다. 일부러 되감아 보는 중에는 따라잡지 않습니다.</span></div>${sw('liveCatch')}</div>
       <div class="setRow"><div class="sl"><b>네트워크에 맞춰 자동 조정</b><span>실시간 방송이 자주 끊기면 조금 뒤로 물러나 덜 끊기게 하고, 네트워크가 다시 좋아지면 점점 가깝게 돌아옵니다.</span></div>${sw('liveAdapt')}</div>

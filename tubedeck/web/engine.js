@@ -281,7 +281,7 @@ const Engine = (() => {
     constructor(video, url, onFail, opt = {}) { this.video = video; this.url = url; this.onFail = onFail; this.opt = opt; this.isHls = true; }
     async start() {
       // 아이폰(MediaSource 없음): hls.js 대신 아이폰 자체 HLS 재생기. 아이패드·PC·안드로이드는 그대로 hls.js
-      if (window.TDiOS && !window.MediaSource && this.video.canPlayType('application/vnd.apple.mpegurl')) return this.startNative();
+      if (window.TDiOS && !window.MediaSource && this.video.canPlayType('application/vnd.apple.mpegurl') && !(typeof S !== 'undefined' && S.iosPlayer === 'web')) return this.startNative();
       await loadHls();
       const live = !!this.opt.live;
       const quick = !!this.opt.quick && !live; // 미리보기: 낮은 화질로 바로 시작, 조금만 받아 둠
@@ -374,6 +374,7 @@ const Engine = (() => {
       });
     }
     setLevel(i) {
+      if (this.native) return this.nSetLevel(i);
       if (!this.hls) return;
       if (!this.lock) { this.hls.currentLevel = i; return; }
       const want = i >= 0 && this.levels[i] ? this.levels[i].h : 0;
@@ -382,8 +383,14 @@ const Engine = (() => {
       this.forcedH = want; this.stalls = [];
       return this.reload();
     }
-    auto() { return !this.hls || (this.lock ? !(this.forcedH > 0) : this.hls.autoLevelEnabled); }
-    current() { if (!this.hls) return null; const i = this.hls.currentLevel >= 0 ? this.hls.currentLevel : this.hls.loadLevel; return this.levels[i] || null; }
+    auto() { if (this.native) return !(this.nLvl >= 0); return !this.hls || (this.lock ? !(this.forcedH > 0) : this.hls.autoLevelEnabled); }
+    current() {
+      if (this.native) { // 아이폰 재생기: 지금 화면 높이에 가장 가까운 화질
+        if (this.nLvl >= 0) return this.levels[this.nLvl] || null;
+        const vh = Math.min(this.video.videoHeight, this.video.videoWidth || this.video.videoHeight); if (!vh || !this.levels.length) return null;
+        return this.levels.reduce((a, l) => (!a || Math.abs(l.h - vh) < Math.abs(a.h - vh) ? l : a), null);
+      }
+      if (!this.hls) return null; const i = this.hls.currentLevel >= 0 ? this.hls.currentLevel : this.hls.loadLevel; return this.levels[i] || null; }
     get duration() { return this.video.duration; }
     destroy() {
       if (this.hls) this.hls.destroy(); this.hls = null;
@@ -392,7 +399,8 @@ const Engine = (() => {
     // 아이폰 자체 재생기로 HLS 주소를 바로 엶 (화질은 아이폰이 알아서)
     startNative() {
       const v = this.video;
-      this.native = true; this.levels = [];
+      this.native = true; this.levels = []; this.nLvl = -1;
+      this.nReadLevels();
       v.disableRemotePlayback = false;
       v.src = this.url;
       return new Promise((res, rej) => {
@@ -417,7 +425,37 @@ const Engine = (() => {
       });
     }
     bufferedAhead() { const v = this.video, b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + .3 && b.end(i) >= v.currentTime) return b.end(i) - v.currentTime; return 0; }
-    kbps() { return this.ms ? this.bytes * 8 / this.ms : (this.hls ? this.hls.bandwidthEstimate / 1000 : 0); }
+    kbps() { if (this.native) { const c = this.current(); return c ? c.kbps : 0; } return this.ms ? this.bytes * 8 / this.ms : (this.hls ? this.hls.bandwidthEstimate / 1000 : 0); }
+    // 아이폰 재생기: 재생목록(마스터)에서 화질 목록·조각 길이를 읽음 (화질 고르기·실시간 표시·재생 정보용)
+    async nReadLevels() {
+      try {
+        const base = new URL(this.url, location.href);
+        const txt = await (await fetch(base)).text();
+        const ls = [], lines = txt.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          const m = /^#EXT-X-STREAM-INF:(.*)$/.exec(lines[i]); if (!m) continue;
+          const at = (k) => { const r = new RegExp('(?:^|,)' + k + '=("[^"]*"|[^,]*)').exec(m[1]); return r ? r[1].replace(/"/g, '') : ''; };
+          let u = ''; for (let j = i + 1; j < lines.length; j++) { if (lines[j] && !lines[j].startsWith('#')) { u = lines[j].trim(); break; } }
+          if (!u) continue;
+          const res = at('RESOLUTION').split('x'), w = +res[0] || 0, hh = +res[1] || 0;
+          ls.push({ h: Math.min(hh, w || hh), w, fps: +at('FRAME-RATE') || 0, codec: (at('CODECS').split(',')[0] || '').split('.')[0], kbps: (+at('BANDWIDTH') || 0) / 1000, uri: new URL(u, base).href });
+        }
+        // 같은 높이는 fps 높은 것 하나만
+        const by = {}; ls.forEach(l => { if (!by[l.h] || l.fps > by[l.h].fps) by[l.h] = l; });
+        this.levels = Object.values(by).sort((a, b) => a.h - b.h).map((l, i) => Object.assign(l, { id: i }));
+        if (this.levels.length) { // 조각 길이 (실시간 따라가기 거리 계산)
+          const vt = await (await fetch(this.levels[0].uri)).text();
+          const td = /#EXT-X-TARGETDURATION:(\d+(?:\.\d+)?)/.exec(vt); if (td) this.td = +td[1];
+        }
+      } catch (e) { }
+    }
+    nSetLevel(i) {
+      const v = this.video, L = this.levels[i];
+      this.nLvl = L ? i : -1;
+      const t = v.currentTime, playing = !v.paused, live = !!this.opt.live;
+      v.src = L ? L.uri : this.url;
+      v.addEventListener('loadedmetadata', () => { if (!live && t > 0) try { v.currentTime = t; } catch (e) { } if (playing) v.play().catch(() => { }); }, { once: true });
+    }
   }
 
   class Progressive {

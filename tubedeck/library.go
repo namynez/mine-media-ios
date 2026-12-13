@@ -81,6 +81,7 @@ func defaultSettings() map[string]any {
 		"miniOnLeave":   true,      // 영상 보다가 다른 화면으로 가면 구석의 작은 플레이어로 계속 재생 (기본 켬 · v2.0.75)
 		"autoPip":       false,     // 안드로이드: 재생 중 홈 버튼 → 다른 앱 위 작은 창 (기본 끔: 다른 앱처럼 뒤로)
 		"longPress":     "preview", // 안드로이드: 썸네일 길게 누르기 = preview | menu
+		"iosPlayer":     "native", // 아이폰 앱만: native(아이폰 재생기) | web(hls.js)
 		"liveMode":      "auto", // 실시간 방송을 따라가는 거리: auto(방송 지연 설정에 맞춤) | stable(넉넉하게) | close(최대한 가깝게)
 		"liveCatch":     true,   // 늦어지면 살짝 빠르게(1.05배) 따라잡기 · 30초 넘게 늦으면 건너뛰기
 		"liveLag":       false,  // 실시간 표시 자리에 늦은 시간(−15초)도 보이기 (기본 끔: 자세한 값은 ⚙ › 재생 정보)
