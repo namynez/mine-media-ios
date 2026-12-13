@@ -453,7 +453,8 @@ const Engine = (() => {
       const v = this.video, L = this.levels[i];
       this.nLvl = L ? i : -1;
       const t = v.currentTime, playing = !v.paused, live = !!this.opt.live;
-      v.src = L ? L.uri : this.url;
+      // 화질 하나만 남긴 마스터(/hls/master?...&h=) → 따로 묶인 소리도 같이 나옴. 실시간 등 다른 주소는 그 화질 목록 그대로
+      v.src = !L ? this.url : /\/hls\/master\?/.test(this.url) ? this.url + '&h=' + L.h : L.uri;
       v.addEventListener('loadedmetadata', () => { if (!live && t > 0) try { v.currentTime = t; } catch (e) { } if (playing) v.play().catch(() => { }); }, { once: true });
     }
   }

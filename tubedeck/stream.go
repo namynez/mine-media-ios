@@ -1014,6 +1014,7 @@ func langName(lang string, auto bool) string {
 // 유튜브 HLS 마스터에서 한 코덱 계열(avc1 또는 vp09)만 남긴 재생목록 (계열이 섞이면 화질 전환 때 끊김)
 func handleHLSMaster(w http.ResponseWriter, r *http.Request) {
 	id, fam := r.URL.Query().Get("id"), r.URL.Query().Get("fam")
+	onlyH, _ := strconv.Atoi(r.URL.Query().Get("h")) // 아이폰 재생기 화질 고르기: 이 높이 화질만 (소리 묶음은 그대로)
 	if fam == "" {
 		fam = "avc1"
 	}
@@ -1050,7 +1051,7 @@ func handleHLSMaster(w http.ResponseWriter, r *http.Request) {
 				base, _ := url.Parse(mu)
 				w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 				w.Header().Set("Cache-Control", "no-store")
-				w.Write(filterMaster(b, base, fam))
+				w.Write(onlyHeight(filterMaster(b, base, fam), onlyH))
 				return
 			}
 		}
@@ -1067,11 +1068,46 @@ func handleHLSMaster(w http.ResponseWriter, r *http.Request) {
 			base, _ := url.Parse(mu)
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 			w.Header().Set("Cache-Control", "no-store")
-			w.Write(filterMaster(string(body), base, fam))
+			w.Write(onlyHeight(filterMaster(string(body), base, fam), onlyH))
 			return
 		}
 	}
 	http.Error(w, "manifest unavailable", 502)
+}
+
+// 마스터 재생목록에서 높이 h 인 화질만 남김 (없으면 그대로). 소리(#EXT-X-MEDIA) 등 다른 줄은 그대로
+func onlyHeight(m []byte, h int) []byte {
+	if h <= 0 {
+		return m
+	}
+	lines := strings.Split(string(m), "\n")
+	var out []string
+	kept := 0
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		if strings.HasPrefix(l, "#EXT-X-STREAM-INF") {
+			keep := false
+			if j := strings.Index(l, "RESOLUTION="); j >= 0 {
+				var rw, rh int
+				fmt.Sscanf(l[j+len("RESOLUTION="):], "%dx%d", &rw, &rh)
+				keep = min(rw, rh) == h || (rw == 0 && rh == h)
+			}
+			if keep {
+				kept++
+				out = append(out, l)
+				if i+1 < len(lines) {
+					out = append(out, lines[i+1])
+				}
+			}
+			i++
+			continue
+		}
+		out = append(out, l)
+	}
+	if kept == 0 {
+		return m
+	}
+	return []byte(strings.Join(out, "\n"))
 }
 
 func filterMaster(m string, base *url.URL, fam string) []byte {
