@@ -68,7 +68,6 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         cfg.userContentController = ucc
         web = TDWebView(frame: .zero, configuration: cfg)
         super.init()
-        web.onShake = { [weak self] in self?.askShareLog() }
         // 화면 이동(#/...)은 페이지 로드가 아니라서, 앞뒤 기록이 바뀔 때마다 위쪽 ← → 를 바로 갱신
         navObs = [web.observe(\.canGoBack) { [weak self] _, _ in self?.updateNav() },
                   web.observe(\.canGoForward) { [weak self] _, _ in self?.updateNav() },
@@ -222,6 +221,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         guard let d = msg.body as? [String: Any], let m = d["m"] as? String else { return }
         let a = d["a"] as? [Any] ?? []
         switch m {
+        case "log":
+            shareLog() // 설정의 '문제 기록 보내기' (흔들기는 없앰)
         case "playing":
             UIApplication.shared.isIdleTimerDisabled = (a.first as? Bool) ?? false // 재생 중에는 화면이 꺼지지 않게
         case "rotate":

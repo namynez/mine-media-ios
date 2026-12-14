@@ -150,6 +150,7 @@ class Player {
 
   async startEngine(start, quality) {
     const info = this.info, v = this.v;
+    if (this._td) this._td(); // 앞 영상 정리가 남아 있으면 먼저
     if (this.eng) { this.eng.destroy(); this.eng = null; }
     this.cur = null;
     const box = this.el.getBoundingClientRect();
@@ -494,9 +495,27 @@ class Player {
     if (this.netHolding) { this.netHolding = false; clearTimeout(this.netHoldT); }
     this.loadSeq = (this.loadSeq || 0) + 1;
     clearTimeout(this.previewT); this.previewT = null;
-    if (this.eng) { this.eng.destroy(); this.eng = null; }
-    this.v.querySelectorAll('track').forEach(t => t.remove());
-    this.v.removeAttribute('src'); try { this.v.load(); } catch (e) { }
+    // 재생 중에 끊으면 이어폰에서 '지지직' → 소리를 먼저 줄이고·멈춘 뒤 잠깐 있다가 정리
+    if (this._td) this._td();
+    const v = this.v, eng = this.eng; this.eng = null;
+    const teardown = () => {
+      if (this._td !== teardown) return;
+      this._td = null; clearTimeout(tdT);
+      if (eng) eng.destroy();
+      v.querySelectorAll('track').forEach(t => t.remove());
+      v.removeAttribute('src'); try { v.load(); } catch (e) { }
+      if (soft) v.muted = wasMuted;
+    };
+    const soft = !v.paused && !v.muted, wasMuted = v.muted;
+    let tdT = 0;
+    this._td = teardown;
+    if (soft) {
+      let ramp = false;
+      try { if (this.gain && this.actx && this.actx.state === 'running') { this.gain.gain.setTargetAtTime(0, this.actx.currentTime, 0.015); ramp = true; } } catch (e) { }
+      const hush = () => { if (this._td === teardown) { v.muted = true; v.pause(); } };
+      if (ramp) setTimeout(hush, 60); else hush();
+      tdT = setTimeout(teardown, ramp ? 160 : 120);
+    } else teardown();
     this.retried = false;
     this.el.classList.add('paused');
   }

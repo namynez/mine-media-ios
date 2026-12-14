@@ -385,7 +385,7 @@ final class Voice {
         if !retry { retried = false }
         gen += 1
         task?.cancel(); task = nil
-        player.stop()
+        softStop()
         stopAV()
         playing = false; wantPlay = false; segStart = 0; pausedAt = 0
         file = nil
@@ -413,8 +413,12 @@ final class Voice {
                     let f = try AVAudioFile(forReading: dst)
                     self.tmp = dst; self.file = f
                     // 파일 형식(표본 빈도·채널)에 맞춰 다시 연결 (뒤의 믹서가 맞춰 줌)
-                    self.owner.engine.disconnectNodeOutput(self.player)
-                    self.owner.engine.connect(self.player, to: self.gain, format: f.processingFormat)
+                    let cur = self.player.outputFormat(forBus: 0), nf = f.processingFormat
+                    if cur.sampleRate != nf.sampleRate || cur.channelCount != nf.channelCount { // 형식이 같으면 다시 잇지 않음 (잇는 순간 잡음이 날 수 있어)
+                        self.fadeTok += 1; self.player.stop()
+                        self.owner.engine.disconnectNodeOutput(self.player)
+                        self.owner.engine.connect(self.player, to: self.gain, format: nf)
+                    }
                     self.owner.emit(self.i, "loadedmetadata", ["dur": self.duration, "buf": self.duration, "t": self.pausedAt])
                     if self.wantPlay { self.startAt(self.pausedAt) }
                 } catch {
@@ -440,6 +444,7 @@ final class Voice {
         guard let f = file else { return }
         gen += 1
         let g = gen
+        fadeTok += 1
         player.stop()
         let start = AVAudioFramePosition(max(0, min(t, duration)) * sr)
         let left = f.length - start
@@ -476,8 +481,25 @@ final class Voice {
         guard playing else { return }
         pausedAt = position
         gen += 1 // 멈출 때의 완료 알림은 무시
-        player.stop()
+        softStop()
         playing = false
+    }
+
+    // 재생 중에 바로 끊으면 이어폰에서 '틱/지직' → 70ms 동안 소리를 줄인 뒤 멈춤
+    private var fadeTok = 0
+    private func softStop() {
+        fadeTok += 1
+        guard playing, owner.engine.isRunning, player.isPlaying else { player.stop(); player.volume = volume; return }
+        let tok = fadeTok, v0 = player.volume
+        var k = 0
+        func step() {
+            guard tok == fadeTok else { return }
+            k += 1
+            if k >= 6 { player.stop(); player.volume = volume; return }
+            player.volume = v0 * Float(6 - k) / 6
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.012, execute: step)
+        }
+        step()
     }
 
     func seek(_ t: Double) {

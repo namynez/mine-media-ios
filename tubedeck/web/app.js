@@ -197,7 +197,7 @@ document.addEventListener('fullscreenchange', () => {
 });
 // 메뉴를 연 그 클릭이 문서까지 올라와 바로 닫지 않도록
 document.addEventListener('click', (e) => { if (openMenuEl && !e.target.closest('.menu') && performance.now() - menuOpenedAt > 60) closeMenus(); });
-document.addEventListener('scroll', closeMenus, true);
+document.addEventListener('scroll', (e) => { if (openMenuEl && e.target instanceof Node && openMenuEl.contains(e.target)) return; closeMenus(); }, true); // 메뉴 안(알림 목록 등)을 굴리는 건 닫지 않음
 // PC: 마우스를 메뉴(와 연 버튼)에서 멀리 옮기면 잠시 뒤 저절로 닫힘 (다른 곳을 클릭하지 않아도 되게)
 // 메뉴 둘레에 여유를 두고, 잠깐 벗어났다 돌아오면 그대로
 {
@@ -1270,7 +1270,7 @@ const Views = {
       <div class="setRow"><div class="sl"><b>검색 기록 지우기</b></div><button class="btn clrS">${ic('trash')}지우기</button></div>
     </div>
     <div class="setCard"><h2>정보</h2>
-      <div class="setRow"><div class="sl"><b>${esc(tdVerLine())}</b><span>© octopusy · 재생 도구 yt-dlp ${esc(TOOLS.version || '-')} · ${esc(TOOLS.status || '')}</span></div><button class="btn upd">${ic('refresh')}재생 도구 업데이트</button></div>
+      <div class="setRow"><div class="sl"><b>${esc(tdVerLine())}</b><span>© octopusy · 재생 도구 yt-dlp ${esc(TOOLS.version || '-')} · ${esc(TOOLS.status || '')}</span></div><button class="btn upd">${ic('refresh')}재생 도구 업데이트</button>${window.TDiOS ? '<button class="btn iosLog">문제 기록 보내기</button>' : ''}</div>
       <div class="setRow"><div class="sl"><b>단축키</b><span>영상: Space/K 재생·멈춤 · ←/→ 5초 · J/L 10초 · ↑/↓ 볼륨 · M 음소거 · F 전체 화면 · T 극장 모드 · C 자막 · I 작은 창 · Shift+N 다음 · 0~9 위치 이동<br>R 구간 반복 · S 장면 저장<br>멀티뷰: 1~9 그 칸 소리 · Space 모두 재생/멈춤 · A 소리 모드 전환<br>어디서나: / 검색</span></div></div>
     </div>`;
     const xb = v.querySelector('.xferBtn'); if (xb) xb.onclick = () => Xfer.open();
@@ -1326,6 +1326,7 @@ const Views = {
     $$('.sbCats .chip', v).forEach(b => b.onclick = () => { const s = new Set(S.sponsorCats || []); s.has(b.dataset.cat) ? s.delete(b.dataset.cat) : s.add(b.dataset.cat); b.classList.toggle('on'); saveSettings({ sponsorCats: [...s] }); });
     v.querySelector('.clrH').onclick = () => confirmBox('시청 기록을 지울까요?', `${THIS_DEV}의 시청 기록과 이어 보기 위치가 모두 지워집니다.`, '지우기', async () => { await API.del('/api/lib/history'); HIST.clear(); toast('시청 기록을 지웠습니다'); });
     v.querySelector('.clrS').onclick = async () => { await API.del('/api/lib/searches'); toast('검색 기록을 지웠습니다'); };
+    if (v.querySelector('.iosLog')) v.querySelector('.iosLog').onclick = () => { try { webkit.messageHandlers.td.postMessage({ m: 'log', a: [] }); } catch (e) { } }; // 아이폰: 앱이 기록을 모아 공유 창으로
     v.querySelector('.upd').onclick = async () => { await API.send('/api/tools/update'); toast('업데이트를 확인합니다. 잠시 걸릴 수 있습니다'); setTimeout(() => route(true), 15000); };
     const aa = v.querySelector('.acctArea');
     Profiles.renderCard(aa);
