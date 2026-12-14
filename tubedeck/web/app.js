@@ -1235,7 +1235,7 @@ const Views = {
     </div>
     <div class="setCard"><h2>편의 기능</h2>
       <div class="setRow"><div class="sl"><b>음량 평준화</b><span>영상마다 다른 소리 크기를 비슷하게 맞춥니다. 큰 소리는 줄이고 작은 소리는 조금 키웁니다.</span></div>${sw('normalize')}</div>
-      <div class="setRow"><div class="sl"><b>소리만 듣기로 재생</b><span>화면 없이 소리만 받아 데이터와 PC 부담을 줄입니다. 영상 화면의 설정(⚙)에서 바로 켜고 끌 수 있습니다.</span></div>${sw('audioOnly')}</div>
+      <div class="setRow"><div class="sl"><b>소리만 듣기로 재생</b><span>화면 없이 소리만 받아 데이터와 PC 부담을 줄입니다. (실시간 방송은 가장 낮은 화질로 받고 화면만 끔) 영상 화면의 설정(⚙)에서 바로 켜고 끌 수 있습니다.</span></div>${sw('audioOnly')}</div>
       <div class="setRow"><div class="sl"><b>새 영상·라이브 시작 알림</b><span>구독 채널에 새 영상이 올라오거나 라이브가 시작되면 Windows 알림으로 알려 줍니다. (10분마다 확인)</span></div>${sw('notify')}</div>
       <div class="setRow"><div class="sl"><b>장면 저장 폴더</b><span>영상 화면에서 S 키를 누르면 지금 장면을 사진 › TubeDeck 폴더에 저장합니다.</span></div><button class="btn snapF">${ic('folder')}열기</button></div>
       ${wm.supported ? `<div class="setRow"><div class="sl"><b>Windows 11: 오른쪽 클릭하면 바로 전체 메뉴</b><span>켜면 탐색기에서 오른쪽 클릭하자마자 TubeDeck·MineMusicPlayer 메뉴가 보여요. 끄면 [추가 옵션 표시] 안에 들어가요. 바꾼 뒤 [지금 적용]을 누르거나 다음에 로그인하면 적용돼요.</span></div><div style="display:flex;gap:8px;align-items:center;flex:none"><button class="btn wmGo" style="display:none">지금 적용</button><div class="tog2${wm.on ? ' on' : ''}" data-wm="1"><div class="sw"></div></div></div></div>` : ''}

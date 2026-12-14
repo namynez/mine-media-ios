@@ -189,11 +189,18 @@ class Player {
         return this.updQualityBadge();
       }
       // 소리만 듣기
-      this.el.classList.toggle('audioOnly', !!(S.audioOnly && this.mode === 'main' && info.hlsMaster && !info.live));
+      const liveAO = !!(S.audioOnly && this.mode === 'main' && info.live && info.hls); // 실시간: 소리만 따로 된 재생목록이 없어 가장 낮은 화질(소리 포함)로 받고 화면은 끔
+      this.el.classList.toggle('audioOnly', !!(S.audioOnly && this.mode === 'main' && info.hlsMaster && !info.live) || liveAO);
       if (S.audioOnly && this.mode === 'main' && info.hlsMaster && !info.live && !this.forceDash) {
         const e = new Engine.HlsEng(v, info.hlsMaster + '&fam=audio', (m) => { S.audioOnly = false; this.el.classList.remove('audioOnly'); this.engFail(m); }, { start, fixed: true });
         this.eng = e; this.fam = 'audio';
         await e.start();
+        this.cur = { label: '소리만', audio: true };
+        return this.updQualityBadge();
+      }
+      if (liveAO) {
+        const e = new Engine.HlsEng(v, info.hls, (m) => { S.audioOnly = false; this.el.classList.remove('audioOnly'); this.engFail(m); }, { live: true, lowest: true });
+        this.eng = e; await e.start();
         this.cur = { label: '소리만', audio: true };
         return this.updQualityBadge();
       }
@@ -1060,7 +1067,7 @@ class Player {
         const abK = !this.ab ? '꺼짐' : this.ab.b === undefined ? 'A ' + fmtTime(this.ab.a) + ' → B?' : fmtTime(this.ab.a) + ' ~ ' + fmtTime(this.ab.b);
         add(`${ic('replay')}구간 반복 (A-B)<span class="k">${abK}</span>`, () => { this.abStep(); this.closeMenu(); });
       }
-      if (this.mode === 'main' && this.info && this.info.hlsMaster && !this.info.live)
+      if (this.mode === 'main' && this.info && (this.info.hlsMaster && !this.info.live || this.info.live && this.info.hls))
         add(`${ic('headphones')}소리만 듣기<span class="k">${S.audioOnly ? '켜짐' : '꺼짐'}</span>`, () => { this.closeMenu(); this.toggleAudioOnly(); });
       if (this.mode === 'main' && this.info && this.info.loudness !== undefined)
         add(`${ic('tune')}음량 평준화<span class="k">${S.normalize ? '켜짐' + (this.gainDb ? ' (' + (this.gainDb > 0 ? '+' : '') + this.gainDb.toFixed(1) + 'dB)' : '') : '꺼짐'}</span>`, () => { S.normalize = !S.normalize; saveSettings({ normalize: S.normalize }); this.applyGain(); this.openMenu('root'); });

@@ -321,11 +321,14 @@ const Engine = (() => {
         h.startLoad(this.opt.start > 0 ? this.opt.start : -1);
         return;
       }
-      if (this.opt.cap && this.opt.cap !== 'auto') {
+      if (this.opt.lowest && this.levels.length) { // 실시간 소리만: 처음부터 가장 작은 화질만
+        let lo = 0; this.levels.forEach((l, i) => { if (l.h < this.levels[lo].h) lo = i; });
+        h.autoLevelCapping = lo; h.startLevel = lo; h.nextLoadLevel = lo;
+      } else if (this.opt.cap && this.opt.cap !== 'auto') {
         let best = -1; this.levels.forEach((l, i) => { if (l.h <= +this.opt.cap) best = i; });
         if (best >= 0) h.autoLevelCapping = best;
       }
-      if (quick) {
+      if (quick && !this.opt.lowest) {
         // 첫 조각은 360p 이하로 작게 받아 빨리 띄우고, 그다음은 속도에 맞춰 (최대 cap까지)
         let lo = 0; this.levels.forEach((l, i) => { if (l.h <= 360 && l.h >= this.levels[lo].h) lo = i; });
         h.startLevel = lo; h.nextLoadLevel = lo;
