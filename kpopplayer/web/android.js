@@ -295,11 +295,6 @@
         box.querySelector('#sCellPre').onchange = (e) => setC('cellChartPre', e.target.checked);
         box.querySelector('#sCellDefer').onchange = (e) => setC('cellDefer', e.target.checked);
         box.querySelector('#sCellNotice').onchange = (e) => setC('cellNotice', e.target.checked);
-        if (window.MMiOS && !box.querySelector('.iosLog')) { // 아이폰: 문제 기록 보내기 (앱이 기록을 모아 공유 창으로)
-          const bt = document.createElement('button'); bt.className = 'bt iosLog'; bt.textContent = '문제 기록 보내기';
-          bt.onclick = () => { try { webkit.messageHandlers.td.postMessage({ m: 'log', a: [] }); } catch (e) { } };
-          const no = box.querySelector('.stActs .no'); if (no) no.before(bt);
-        }
         const cr = box.querySelector('.cr'); if (cr) { let v = ''; try { v = AND.version(); } catch (e) { } cr.textContent = 'MineMusic ' + (window.MMiOS ? 'iOS ' : 'Android ') + (v || '?') + (APPVER ? ' (엔진 ' + APPVER + ')' : '') + ' · © octopusy'; }
       };
     } catch (e) { }
