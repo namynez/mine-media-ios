@@ -116,10 +116,10 @@
   const PC_ONLY_ROWS = ['미리보기 버튼', '장면 저장 폴더', 'Windows 11', '오프라인 보관함', '오프라인 보관 위치', '새 영상·라이브 시작 알림', '단축키'];
   const tidySettings = (v) => {
     v.querySelectorAll('.setRow').forEach(r => { const b = r.querySelector('.sl b'); if (b && PC_ONLY_ROWS.some(t => b.textContent.startsWith(t))) r.remove(); });
-    v.querySelectorAll('.setCard').forEach(c => { const t = c.querySelector('h2'); if (t && t.textContent.startsWith('폰으로 조작')) c.remove(); });
+    v.querySelectorAll('.setCard').forEach(c => { const t = c.querySelector('h2'); if (t && t.textContent.startsWith('폰으로 조작') && !(window.TVNav && TVNav.on)) c.remove(); }); // TV: 폰으로 조작은 남김
     v.querySelectorAll('.sideTog [data-side]').forEach(b => { if (HIDE.includes(b.dataset.side)) b.remove(); });
     const up = v.querySelector('.btn.upd'); if (up) { const row = up.closest('.setRow'); up.remove(); const sp = row && row.querySelector('.sl span'); if (sp) sp.textContent = '© octopusy · 안드로이드 앱'; }
-    const aa = v.querySelector('.acctArea .sl span'); if (aa && !aa._t) { aa._t = 1; aa.textContent = '계정을 4개까지 추가해 두고 바로 바꿀 수 있어요. 시청 기록·설정은 계정마다 따로 저장돼요. 계정 추가는 PC의 TubeDeck에서 로그인을 넘겨받는 방식이에요.'; }
+    const aa = v.querySelector('.acctArea .sl span'); if (aa && !aa._t) { aa._t = 1; aa.textContent = '계정을 4개까지 추가해 두고 바로 바꿀 수 있어요. 시청 기록·설정은 계정마다 따로 저장돼요. 계정은 PC나 폰의 TubeDeck에서 로그인을 넘겨받아 추가해요 (아래 \'다른 기기에서 로그인 받기\').'; }
     v.querySelectorAll('.setRow .sl span').forEach(sp => { if (/PC/.test(sp.textContent)) sp.textContent = sp.textContent.replace('이 PC에만', '이 폰에만').replace('PC 부담', '폰 부담').replace('PC와 ', '폰과 '); });
   };
   let tidyPend = false;
@@ -429,3 +429,16 @@
     return false;
   };
 })();
+// TV: 폰으로 조작 카드에서 PC 전용 줄 빼고, 'PC' 글자를 'TV'로
+(() => {
+  if (!(window.TVNav && TVNav.on) || typeof RCUI === 'undefined') return;
+  const _rr = RCUI.render.bind(RCUI);
+  RCUI.render = function (d, pair) {
+    _rr(d, pair);
+    const box = this.card && this.card.querySelector('.rcBody'); if (!box) return;
+    box.querySelectorAll('.setRow').forEach(r => { const b = r.querySelector('.sl b'); if (b && /창을 닫아도|Windows 시작|폰이 연결되면/.test(b.textContent)) r.remove(); });
+    const w = document.createTreeWalker(this.card, NodeFilter.SHOW_TEXT); let n;
+    while ((n = w.nextNode())) if (n.nodeValue.includes('PC')) n.nodeValue = n.nodeValue.replace(/PC/g, 'TV').replace(/\s*처음 켤 때 Windows 방화벽[^.]*\./, '');
+  };
+})();
+

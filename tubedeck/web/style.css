@@ -1749,3 +1749,13 @@ html.tdios .deckMain.fakeFs .deckBar{display:none}
 html.tdios .deckMain.fakeFs .dfsX{display:flex;opacity:0;pointer-events:none;transition:opacity .25s}
 html.tdios .deckMain.fakeFs.dUi .dfsX{opacity:.9;pointer-events:auto}
 html.tdios .deckMain.fakeFs > .fakeFsR{right:auto;left:max(10px,env(safe-area-inset-left))}
+/* 6자리 숫자로 로그인 넘기기 */
+.xpBox .xpPin{font:700 52px/1.1 ui-monospace,Consolas,monospace;letter-spacing:.12em;text-align:center;margin:18px 0 6px;color:var(--text);transition:opacity .3s}
+.xpBox .xpPin span{display:inline-block;width:.4em}
+.xpBox .xpWhat{text-align:center;color:var(--sub);font-size:13px;margin:0 0 8px}
+.xpBox .xpPeers{display:flex;flex-direction:column;gap:8px;margin:14px 0 10px}
+.xpBox .xpPeer{justify-content:flex-start;gap:8px;height:auto;padding:10px 14px}
+.xpBox .xpPeer.on{border-color:var(--accent);background:var(--surface3)}
+.xpBox .xpPeer .st{margin-left:auto;font-size:12px}
+.xpBox .xpNum{width:100%;box-sizing:border-box;height:52px;text-align:center;font:700 28px ui-monospace,Consolas,monospace;letter-spacing:.3em;border-radius:10px;border:1px solid var(--line);background:var(--surface2);color:var(--text);outline:none}
+.xpBox .xpNum:focus{border-color:var(--accent)}

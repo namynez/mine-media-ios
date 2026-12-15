@@ -313,6 +313,12 @@ function bindCard(el, it) {
     }
     popMenu(e.clientX, e.clientY, videoActions(it));
   });
+  // TV 리모컨: 잠깐 머물면 미리보기, 확인 길게 = 메뉴
+  if (window.TVNav && TVNav.on) {
+    el._tvPreview = () => { if (Preview.can(el, it) && Preview.el !== el) Preview.start(el, it); };
+    el._tvLeave = () => { if (Preview.el === el) Preview.stop(); };
+    el._tvMenu = () => { const r = el.getBoundingClientRect(); popMenu(r.left + Math.min(r.width / 2, 120), r.top + Math.min(r.height / 2, 160), videoActions(it)); };
+  }
   let t = null;
   let t2 = null;
   el.addEventListener('mouseenter', () => {
@@ -1210,6 +1216,8 @@ const Views = {
     const cats = Object.entries(SB_NAMES);
     v.innerHTML = `<div class="vh"><h1>설정</h1></div>
     <div class="setCard"><h2>계정</h2><div class="acctArea"></div>
+      ${window.__REMOTE ? '' : `<div class="setRow"><div class="sl"><b>다른 기기로 로그인 보내기 (6자리 숫자)</b><span>${THIS_DEV}에 저장된 YouTube 계정 전부와 방송사(MBC·SBS) 로그인을 같은 Wi-Fi의 TV·폰 TubeDeck 앱으로 넘깁니다. 받는 기기에서 숫자만 넣으면 돼요.</span></div><button class="btn xpSend">${ic('lock', 'sm')}숫자 보기</button></div>`}
+      ${window.TDAndroid || window.TDiOS ? `<div class="setRow"><div class="sl"><b>다른 기기에서 로그인 받기</b><span>같은 Wi-Fi의 PC나 폰 TubeDeck에서 [숫자 보기]를 누른 뒤, 여기서 그 6자리 숫자를 넣으면 계정이 넘어와요. (구글 로그인은 앱 안에서 직접 할 수 없어요)</span></div><button class="btn pri xpRecv">${ic('download', 'sm')}받기</button></div>` : ''}
       ${window.__REMOTE || window.TDAndroid ? '' : `<div class="setRow xferRow"><div class="sl"><b>안드로이드 앱으로 로그인 보내기</b><span>${THIS_DEV}에 로그인한 YouTube 계정과 방송사(MBC·SBS) 로그인을 같은 Wi-Fi의 TubeDeck 안드로이드 앱으로 넘깁니다. 폰 카메라로 QR을 찍으면 돼요.</span></div><button class="btn xferBtn">${ic('phone', 'sm')}QR 보기</button></div>`}
     </div>
     <div class="setCard"><h2>재생</h2>
@@ -1273,7 +1281,13 @@ const Views = {
       <div class="setRow"><div class="sl"><b>${esc(tdVerLine())}</b><span>© octopusy · 재생 도구 yt-dlp ${esc(TOOLS.version || '-')} · ${esc(TOOLS.status || '')}</span></div><button class="btn upd">${ic('refresh')}재생 도구 업데이트</button></div>
       <div class="setRow"><div class="sl"><b>단축키</b><span>영상: Space/K 재생·멈춤 · ←/→ 5초 · J/L 10초 · ↑/↓ 볼륨 · M 음소거 · F 전체 화면 · T 극장 모드 · C 자막 · I 작은 창 · Shift+N 다음 · 0~9 위치 이동<br>R 구간 반복 · S 장면 저장<br>멀티뷰: 1~9 그 칸 소리 · Space 모두 재생/멈춤 · A 소리 모드 전환<br>어디서나: / 검색</span></div></div>
     </div>`;
+    if (window.TDAndroid && window.TVNav) { // 화면 모양 (TV)
+      const info = [...v.querySelectorAll('.setCard')].pop(), tr = TVNav.row('sl');
+      if (tr && info) { const card = h('<div class="setCard"><h2>화면</h2></div>'); card.appendChild(tr); info.before(card); }
+    }
     const xb = v.querySelector('.xferBtn'); if (xb) xb.onclick = () => Xfer.open();
+    const xps = v.querySelector('.xpSend'); if (xps) xps.onclick = () => XPin.send();
+    const xpr = v.querySelector('.xpRecv'); if (xpr) xpr.onclick = () => XPin.recv();
     $$('select', v).forEach(s => s.onchange = () => saveSettings({ [s.dataset.k]: s.value }));
     $$('[data-hs]', v).forEach(t => t.onclick = () => {
       const k = t.dataset.hs, val = !homeShow(k); t.classList.toggle('on', val); saveSettings({ [k]: val }); viewCache.clear();
@@ -1382,6 +1396,88 @@ const Xfer = {
       else st.textContent = `남은 시간 ${Math.floor(s.left / 60)}:${String(s.left % 60).padStart(2, '0')}`;
     }, 1000);
     m.querySelector('.no').onclick = () => { m.classList.remove('on'); clearInterval(Xfer.t); };
+  },
+};
+
+// ---------- 6자리 숫자로 로그인 넘기기 (xpin.go) ----------
+const XPin = {
+  // 보내는 쪽: 숫자를 크게 보여 주고 받을 때까지 기다림
+  async send() {
+    let d; try { d = await API.send('/api/xp/start', {}); } catch (e) { toast(e.message, { err: true }); return; }
+    if (d.error) { toast(d.error, { err: true }); return; }
+    const m = $('#modal');
+    const what = [d.accounts.length ? `YouTube 계정 ${d.accounts.length}개 (${d.accounts.map(esc).join(', ')})` : '', d.tv ? '방송사 로그인' : ''].filter(Boolean).join(' · ');
+    m.innerHTML = `<div class="mbox xpBox"><h2>${ic('lock')}다른 기기로 로그인 보내기</h2>
+      <p>받을 TV·폰의 TubeDeck에서 <b style="color:var(--text)">설정 › 계정 › 다른 기기에서 로그인 받기</b>를 누르고, <b style="color:var(--text)">${esc(d.name)}</b>을(를) 고른 뒤 이 숫자를 넣으세요.</p>
+      <div class="xpPin">${d.pin.slice(0, 3)}<span></span>${d.pin.slice(3)}</div>
+      <p class="xpWhat">${what}</p>
+      <ul><li>받는 기기가 같은 Wi-Fi에 있어야 해요.</li><li>숫자는 5분 동안 한 번만 쓸 수 있고, 5번 틀리면 막혀요. 숫자 자체는 오가지 않고, 맞는 숫자를 넣은 기기만 풀 수 있게 암호화해서 보내요.</li></ul>
+      <div class="xst" style="color:var(--sub);font-size:13px"></div>
+      <div class="acts"><button class="btn no">닫기</button></div></div>`;
+    m.classList.add('on');
+    const st = m.querySelector('.xst'), pinEl = m.querySelector('.xpPin');
+    clearInterval(XPin.t);
+    const stop = () => { clearInterval(XPin.t); m.classList.remove('on'); API.send('/api/xp/stop', {}).catch(() => { }); };
+    XPin.t = setInterval(async () => {
+      if (!m.classList.contains('on') || !m.querySelector('.xpBox')) { clearInterval(XPin.t); API.send('/api/xp/stop', {}).catch(() => { }); return; }
+      let s; try { s = await API.get('/api/xp/state'); } catch (e) { return; }
+      if (s.used) { clearInterval(XPin.t); pinEl.style.opacity = '.25'; st.innerHTML = `${ic('check', 'sm')} ${esc(s.by)}(으)로 보냈어요.`; }
+      else if (!s.on || s.left <= 0 || s.tries >= 5) { clearInterval(XPin.t); pinEl.style.opacity = '.25'; st.textContent = s.tries >= 5 ? '숫자가 여러 번 틀려서 막혔어요. 닫고 다시 띄워 주세요.' : '숫자가 만료됐어요. 닫고 다시 띄워 주세요.'; }
+      else st.textContent = `남은 시간 ${Math.floor(s.left / 60)}:${String(s.left % 60).padStart(2, '0')}` + (s.tries ? ` · 틀린 시도 ${s.tries}번` : '');
+    }, 1000);
+    m.querySelector('.no').onclick = stop;
+  },
+  // 받는 쪽: 보내는 기기 찾기 → 고르기 → 숫자 넣기
+  async recv() {
+    const m = $('#modal');
+    m.innerHTML = `<div class="mbox xpBox"><h2>${ic('download')}다른 기기에서 로그인 받기</h2>
+      <p>PC나 폰의 TubeDeck에서 <b style="color:var(--text)">설정 › 계정 › 다른 기기로 로그인 보내기 › 숫자 보기</b>를 먼저 누르세요.</p>
+      <div class="xpPeers"><div class="st">같은 Wi-Fi에서 찾는 중…</div></div>
+      <div class="xpIn" hidden><input class="xpNum" inputmode="numeric" maxlength="6" placeholder="숫자 6자리" autocomplete="off"></div>
+      <div class="xst" style="color:var(--sub);font-size:13px;min-height:18px"></div>
+      <div class="acts"><button class="btn no">닫기</button><button class="btn again">${ic('refresh', 'sm')}다시 찾기</button><button class="btn pri go" hidden>받기</button></div></div>`;
+    m.classList.add('on');
+    const peersEl = m.querySelector('.xpPeers'), inBox = m.querySelector('.xpIn'), num = m.querySelector('.xpNum'), st = m.querySelector('.xst'), go2 = m.querySelector('.go');
+    let ip = '';
+    m.querySelector('.no').onclick = () => m.classList.remove('on');
+    const pick = (b, p) => {
+      ip = p.ip; $$('.xpPeer', peersEl).forEach(x => x.classList.toggle('on', x === b));
+      inBox.hidden = false; go2.hidden = false; st.textContent = '';
+      setTimeout(() => { num.focus(); if (window.TVNav && TVNav.mark) TVNav.mark(num); }, 50);
+    };
+    const find = async () => {
+      peersEl.innerHTML = '<div class="st">같은 Wi-Fi에서 찾는 중…</div>'; inBox.hidden = true; go2.hidden = true; ip = '';
+      let d; try { d = await API.get('/api/xp/find', { timeout: 30000 }); } catch (e) { peersEl.innerHTML = `<div class="st">${esc(e.message)}</div>`; return; }
+      if (!m.classList.contains('on')) return;
+      if (!d.peers.length) { peersEl.innerHTML = '<div class="st">숫자를 띄워 둔 기기를 찾지 못했어요. 보내는 기기에서 [숫자 보기]를 누른 뒤 [다시 찾기]를 누르세요.</div>'; return; }
+      peersEl.innerHTML = '';
+      d.peers.forEach(p => {
+        const b = h(`<button class="btn xpPeer">${ic(p.kind === 'android' ? 'phone' : 'tv', 'sm')}${esc(p.name)} <span class="st">${esc(p.ip)}</span></button>`);
+        b.onclick = () => pick(b, p); peersEl.appendChild(b);
+      });
+      if (d.peers.length === 1) pick(peersEl.firstChild, d.peers[0]);
+    };
+    m.querySelector('.again').onclick = find;
+    num.oninput = () => { num.value = num.value.replace(/\D/g, '').slice(0, 6); };
+    const recv = async () => {
+      if (!ip) return;
+      if (num.value.length !== 6) { st.textContent = '숫자 6자리를 넣어 주세요'; return; }
+      go2.disabled = true; st.textContent = '받는 중…';
+      let r; try { r = await API.send('/api/xp/recv', { IP: ip, Pin: num.value }); } catch (e) { r = { error: e.message }; }
+      go2.disabled = false;
+      if (r.error) { st.textContent = r.error; num.value = ''; return; }
+      const parts = [];
+      if (r.accounts && r.accounts.length) parts.push(`YouTube 계정 ${r.accounts.length}개 (${r.accounts.join(', ')})`);
+      if (r.tv && r.tv.length) parts.push('방송사 ' + r.tv.join('·'));
+      st.innerHTML = parts.length ? `${ic('check', 'sm')} 받았어요: ${esc(parts.join(' · '))}` + (r.skipped ? ` · 계정이 4개라 ${r.skipped}개는 빼고 받았어요` : '') : '받은 로그인 정보가 없어요';
+      go2.hidden = true; inBox.hidden = true;
+      try { await refreshState(); } catch (e) { }
+      viewCache && viewCache.clear && viewCache.clear();
+      if (parseHash().parts[0] === 'settings') setTimeout(() => route(true), 1500);
+    };
+    go2.onclick = recv;
+    num.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && num.value.length === 6) recv(); };
+    find();
   },
 };
 

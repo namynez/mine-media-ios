@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVFoundation
 
 // TubeDeck for iOS · © octopusy
@@ -45,6 +46,7 @@ enum Engine {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TubeDeck", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        setenv("TD_DEVNAME", UIDevice.current.name, 1) // 다른 기기로 로그인 넘길 때 보일 이 기기 이름
         dir.path.withCString { TubeDeckStart(UnsafeMutablePointer(mutating: $0)) }
     }
 

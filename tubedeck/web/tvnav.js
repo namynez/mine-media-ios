@@ -1,0 +1,359 @@
+'use strict';
+// ============ 안드로이드 TV 화면 (MineMusic · TubeDeck 같은 파일) ============
+// - 안드로이드 앱이면서 TV 모드일 때만 동작 (폰·태블릿·PC·아이폰은 아무것도 바뀌지 않음)
+// - TV 모드: 화면 배율, 리모컨 방향키 이동(흰 테두리), 확인 = 누르기, 확인 길게 = 메뉴
+// - 설정 값: localStorage tvMode = auto | phone | tv, tvSize = s | m | l
+(function () {
+  const AND = window.MMAndroid || window.TDAndroid;
+  const TV = window.TVNav = { on: false, row: () => null };
+  if (!AND || window.MMiOS || window.TDiOS || window.MMNative) return;
+  try { if (typeof AND.isTV !== 'function') return; } catch (e) { return; } // 옛 앱(TV 기능 전) · 아이폰 흉내 다리
+  const ls = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } };
+  let isTVDev = false; try { isTVDev = !!AND.isTV(); } catch (e) { }
+  const mode = ls('tvMode', 'auto');
+  TV.dev = isTVDev;
+  TV.on = mode === 'tv' || (mode === 'auto' && isTVDev);
+
+  const SIZES = { s: 1280, m: 1100, l: 960 };
+  TV.row = (lc) => { // 설정 화면에 넣을 줄 (lc: 앱마다 다른 설명 칸 클래스)
+    const f = document.createElement('div');
+    const opt = (list, cur) => list.map(([k, n]) => `<option value="${k}"${cur === k ? ' selected' : ''}>${n}</option>`).join('');
+    f.innerHTML = `<div class="setRow"><div class="${lc}"><b>화면 모양</b><span>자동: TV에서는 TV 화면(리모컨 방향키로 이동), 폰·태블릿에서는 원래 화면. ${isTVDev ? '이 기기는 TV로 알아봤어요.' : '이 기기는 TV가 아닌 것으로 알아봤어요.'}</span></div>
+        <select class="tvMode">${opt([['auto', '자동'], ['phone', '휴대폰'], ['tv', 'TV']], mode)}</select></div>
+      <div class="setRow"${TV.on ? '' : ' hidden'}><div class="${lc}"><b>TV 화면 크기</b><span>글자·버튼이 작거나 크면 바꿔 보세요.</span></div>
+        <select class="tvSize">${opt([['s', '작게'], ['m', '보통'], ['l', '크게']], ls('tvSize', 'm'))}</select></div>`;
+    f.querySelector('.tvMode').onchange = (e) => { lsSet('tvMode', e.target.value); location.reload(); };
+    f.querySelector('.tvSize').onchange = (e) => { lsSet('tvSize', e.target.value); location.reload(); };
+    const fr = document.createDocumentFragment(); while (f.firstChild) fr.appendChild(f.firstChild); return fr;
+  };
+  if (!TV.on) return;
+
+  // ---- 화면 배율: 화면 폭을 정해 두면 WebView가 TV 화면에 맞춰 키워 줌 ----
+  const W = SIZES[ls('tvSize', 'm')] || 1100;
+  const setVP = () => { const m = document.querySelector('meta[name=viewport]'); if (m) m.setAttribute('content', `width=${W}`); };
+  setVP(); document.addEventListener('DOMContentLoaded', setVP);
+  document.documentElement.classList.add('tv');
+  const st = document.createElement('style');
+  st.textContent = `
+    html.tv .tvf{outline:3px solid #fff !important;outline-offset:-3px !important;box-shadow:0 0 0 2px rgba(0,0,0,.6),0 0 18px rgba(255,255,255,.35) !important;transition:none !important}
+    html.tv ::-webkit-scrollbar{width:0;height:0}
+    html.tv *{scroll-behavior:auto !important}`;
+  (document.head || document.documentElement).appendChild(st);
+
+  // ---- 고를 수 있는 것 ----
+  const NATIVE = 'a[href],button,input,select,textarea,summary,[tabindex]:not([tabindex="-1"]),[role=button],[onclick],label.sw,label[for]';
+  const EXTRA = '.pl'; // TubeDeck 영상 화면 (확인 = 재생/멈춤)
+  const WAKE = '.pl,#dock'; // 손을 대야 조작 버튼이 나오는 곳: 숨어 있어도 고를 수 있게 하고, 고르면 보이게
+  const TEXT = (el) => el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|range|reset|file|color)$/.test(el.type)));
+  const vw = () => innerWidth, vh = () => innerHeight;
+
+  function visible(el, r) {
+    if (r.width < 4 || r.height < 4) return false;
+    const s = getComputedStyle(el);
+    if (s.visibility === 'hidden' || s.display === 'none') return false;
+    if (s.pointerEvents === 'none' && !el.closest(WAKE)) return false;
+    return true;
+  }
+  // 화면 밖에 있는 것: 굴려서 보이게 할 수 있을 때만 (닫힌 옆 메뉴처럼 밀어 둔 것은 빼기)
+  function reachable(el, r) {
+    const offX = r.right <= 0 || r.left >= vw(), offY = r.bottom <= 0 || r.top >= vh();
+    if (!offX && !offY) return true;
+    for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (offX && /(auto|scroll)/.test(s.overflowX) && p.scrollWidth > p.clientWidth + 2) { if (!offY) return onScreen(p); }
+      else if (offY && !offX && /(auto|scroll)/.test(s.overflowY) && p.scrollHeight > p.clientHeight + 2) return onScreen(p);
+      if (s.position === 'fixed') return false; // 고정된 상자 안인데 굴릴 곳 없이 화면 밖 = 숨겨 둔 것
+    }
+    return !offX && document.scrollingElement.scrollHeight > vh() + 2;
+  }
+  const onScreen = (p) => { const q = p.getBoundingClientRect(); return q.bottom > 0 && q.top < vh() && q.right > 0 && q.left < vw(); };
+
+  function itemsIn(c, depth) { // 손 모양이 상자 전체에 걸려 있고 안에 같은 모양 항목이 여럿(옆 메뉴 등)
+    const groups = new Map(), out = [];
+    for (const ch of c.children) {
+      if (ch instanceof SVGElement) continue;
+      const k = ch.tagName + '|' + (typeof ch.className === 'string' ? ch.className.replace(/\b(on|active|sel|cur|tvf)\b/g, '').trim() : '');
+      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(ch);
+    }
+    for (const g of groups.values()) {
+      if (g.length < 2) continue;
+      const ok = g.filter(x => { const r = x.getBoundingClientRect(); return r.height >= 16 && r.width >= 40 && getComputedStyle(x).cursor === 'pointer'; });
+      if (ok.length >= 2) out.push(...ok);
+    }
+    if (!out.length && depth < 3) for (const ch of c.children) if (ch.children.length) out.push(...itemsIn(ch, depth + 1));
+    return out;
+  }
+  function candidates(scope) {
+    const out = [], seen = new Set();
+    const add = (el) => {
+      if (seen.has(el) || el.disabled || el.classList.contains('dis') || el.closest('[hidden],[inert],[aria-hidden=true],[data-tvskip]')) return; // data-tvskip: TV에서 갈 필요 없는 곳(가사 등)
+      if (el.tagName === 'INPUT' && el.type === 'hidden') return;
+      if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio') && el.closest('label')) el = el.closest('label'); // 스위치는 감싼 label 하나로
+      if (seen.has(el)) return; seen.add(el);
+      const r = el.getBoundingClientRect(); if (!visible(el, r) || !reachable(el, r)) return;
+      out.push({ el, r });
+    };
+    scope.querySelectorAll(NATIVE + ',' + EXTRA).forEach(add);
+    const all = scope.getElementsByTagName('*');
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (seen.has(el) || el instanceof SVGElement) continue;
+      if (el.onclick) { add(el); continue; }
+      const p = el.parentElement;
+      if (getComputedStyle(el).cursor === 'pointer' && !(p && getComputedStyle(p).cursor === 'pointer')) {
+        const items = itemsIn(el, 0);
+        if (items.length) items.forEach(add); else add(el);
+      }
+    }
+    // 눌림을 한꺼번에 받는 상자(옆 메뉴 전체 등) 안에 손 모양 항목이 여럿이면 상자는 빼기
+    const soft = out.filter(c => !c.el.matches(NATIVE + ',' + EXTRA));
+    return out.filter(c => {
+      if (c.el.matches(NATIVE + ',' + EXTRA)) return true;
+      let n = 0; for (const d of soft) if (d !== c && c.el.contains(d.el) && ++n >= 2) return false;
+      return true;
+    });
+  }
+
+  // ---- 지금 움직일 범위: 팝업 메뉴 > 전체 화면 영상 > 대화 상자 > 화면 전체 ----
+  let trap = null, trapOpener = null;
+  const fsEl = () => document.fullscreenElement || document.querySelector('.fakeFs');
+  function modal() {
+    const fs = fsEl(); if (fs) return fs;
+    const hit = document.elementFromPoint(vw() / 2, vh() / 2);
+    for (let p = hit; p && p !== document.body; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (s.position !== 'fixed') continue;
+      const r = p.getBoundingClientRect();
+      if (r.width * r.height < vw() * vh() * 0.6) continue;
+      const bg = s.backgroundColor, clear = bg === 'transparent' || /rgba\(.*,\s*0\)$/.test(bg);
+      if (!clear || (s.backdropFilter && s.backdropFilter !== 'none')) return p; // 뒤를 가리는 대화 상자
+    }
+    return null;
+  }
+  function scope() {
+    if (trap && (!trap.isConnected || !visible(trap, trap.getBoundingClientRect()))) { // 팝업이 닫힘 → 연 자리로
+      trap = null;
+      if (trapOpener && trapOpener.isConnected) { const o = trapOpener; trapOpener = null; mark(o); }
+    }
+    return trap || modal() || document.body;
+  }
+
+  // ---- 테두리 ----
+  let cur = null, dwellT = null;
+  const wake = (el) => { const pl = el && el.closest && el.closest('.pl'); if (pl) pl.dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); };
+  function scroller(el, axis) {
+    for (let p = el && el.parentElement; p; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (axis === 'x' ? (/(auto|scroll)/.test(s.overflowX) && p.scrollWidth > p.clientWidth + 2) : (/(auto|scroll)/.test(s.overflowY) && p.scrollHeight > p.clientHeight + 2)) return p;
+      if (p === document.body) break;
+    }
+    return document.scrollingElement;
+  }
+  function ensureVisible(el) {
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { }
+    // 고정된 위·아래 막대(제목줄·재생 막대)에 가려지면 조금 더 굴리기
+    for (let i = 0; i < 2; i++) {
+      const r = el.getBoundingClientRect();
+      const x = Math.min(vw() - 2, Math.max(1, r.left + r.width / 2));
+      const pts = [r.top + 3, r.bottom - 3, r.top + r.height / 2];
+      let moved = false;
+      for (const y of pts) {
+        if (y < 0 || y >= vh()) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || el.contains(hit) || hit.contains(el)) continue;
+        let bar = null;
+        for (let p = hit; p && p !== document.body; p = p.parentElement) if (/^(fixed|sticky)$/.test(getComputedStyle(p).position) && !p.contains(el)) { bar = p; }
+        if (!bar) continue;
+        const b = bar.getBoundingClientRect(), sc = scroller(el, 'y');
+        const sr = sc === document.scrollingElement ? { top: 0, bottom: vh() } : sc.getBoundingClientRect();
+        if (b.top + b.height / 2 > (sr.top + sr.bottom) / 2) sc.scrollBy(0, r.bottom - b.top + 12); // 아래에 붙은 막대
+        else sc.scrollBy(0, -(b.bottom - r.top + 12)); // 위에 붙은 막대
+        moved = true; break;
+      }
+      if (!moved) break;
+    }
+  }
+  function mark(el) {
+    if (cur && cur !== el) { cur.classList.remove('tvf'); try { cur._tvLeave && cur._tvLeave(); } catch (e) { } }
+    clearTimeout(dwellT);
+    cur = el; if (!el) return;
+    el.classList.add('tvf');
+    wake(el);
+    ensureVisible(el);
+    const a = document.activeElement;
+    if (TEXT(el)) { try { el.focus({ preventScroll: true }); } catch (e) { } }
+    else if (a && a !== document.body && TEXT(a)) a.blur(); // 글자 칸에서 나오면 키보드 닫기
+    if (el._tvPreview) dwellT = setTimeout(() => { if (cur === el) try { el._tvPreview(); } catch (e) { } }, 1200); // 잠깐 머물면 미리보기
+  }
+  TV.mark = mark;
+
+  function first(list, preferMain) { // 아무것도 안 골랐을 때: 화면 왼쪽 위에서 가까운 것 (본문 먼저)
+    let best = null, bd = Infinity;
+    for (const c of list) {
+      if (c.r.bottom < 0 || c.r.top > vh()) continue;
+      let d = Math.max(0, c.r.top) * 2 + Math.max(0, c.r.left);
+      if (preferMain && inBar(c.el)) d += 1e5;
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best || list[0] || null;
+  }
+  const inBar = (el) => { for (let p = el; p && p !== document.body; p = p.parentElement) { const s = getComputedStyle(p); if (s.position === 'fixed') { const r = p.getBoundingClientRect(); return r.width * r.height < vw() * vh() * 0.4; } } return false; };
+  const alive = (el, sc) => { if (!el || !el.isConnected || !sc.contains(el)) return false; const r = el.getBoundingClientRect(); return visible(el, r) && reachable(el, r); };
+
+  const stickyOf = (el) => { for (let p = el, i = 0; p && p !== document.body && i < 6; p = p.parentElement, i++) if (getComputedStyle(p).position === 'sticky') return p; return null; };
+  function move(dir, jump) { // jump: 방향키를 누르고 있음 → 굴러가는 목록 밖으로 바로
+    const sc = scope();
+    let list = candidates(sc);
+    if (!alive(cur, sc)) { const f = first(list, true); if (f) mark(f.el); return true; }
+    const live = cur, r = live.getBoundingClientRect();
+    if (!live.classList.contains('tvf')) { mark(live); return true; } // 테두리가 사라졌으면 먼저 다시 보이기
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2, inWake = live.matches(WAKE);
+    // 굴러가는 상자(목록·설정 창) 안에서는 그 안의 것 먼저: 아래 고정 버튼(닫기 등)으로 새지 않게
+    const ax0 = (dir === 'left' || dir === 'right') ? 'x' : 'y', box = scroller(live, ax0);
+    let boxIn = box && box !== document.scrollingElement && box !== document.body ? box : null;
+    if (jump) {
+      const br = boxIn && boxIn.getBoundingClientRect();
+      if (!br || br.width * br.height > vw() * vh() * 0.7) return false; // 화면 전체가 굴러가는 곳: 하나씩 그대로
+      list = list.filter(c => !boxIn.contains(c.el));
+      boxIn = null;
+    }
+    const liveSticky = stickyOf(live);
+    let best = null, bs = Infinity;
+    for (const c of list) {
+      const el = c.el; if (el === live || el.contains(live) || (live.contains(el) && !inWake)) continue;
+      const q = c.r, qx = q.left + q.width / 2, qy = q.top + q.height / 2;
+      let major, orth;
+      const inside = inWake && live.contains(el);
+      if (dir === 'right') { if (qx <= cx + 1 || (!inside && q.right <= r.right)) continue; major = Math.max(0, q.left - r.right); orth = Math.max(0, Math.max(q.top, r.top) - Math.min(q.bottom, r.bottom)); }
+      else if (dir === 'left') { if (qx >= cx - 1 || (!inside && q.left >= r.left)) continue; major = Math.max(0, r.left - q.right); orth = Math.max(0, Math.max(q.top, r.top) - Math.min(q.bottom, r.bottom)); }
+      else if (dir === 'down') { if (qy <= cy + 1 || (!inside && q.bottom <= r.bottom)) continue; major = Math.max(0, q.top - r.bottom); orth = Math.max(0, Math.max(q.left, r.left) - Math.min(q.right, r.right)); }
+      else { if (qy >= cy - 1 || (!inside && q.top >= r.top)) continue; major = Math.max(0, r.top - q.bottom); orth = Math.max(0, Math.max(q.left, r.left) - Math.min(q.right, r.right)); }
+      const side = (dir === 'left' || dir === 'right') ? Math.abs(qy - cy) : Math.abs(qx - cx);
+      // 그 방향으로 완전히 넘어가 있는 것 먼저 (겹쳐 걸친 것은 나중)
+      const beyond = inside || (dir === 'right' ? q.left >= r.right - 2 : dir === 'left' ? q.right <= r.left + 2 : dir === 'down' ? q.top >= r.bottom - 2 : q.bottom <= r.top + 2);
+      let s = major + orth * 3 + side * 0.15 + (beyond ? 0 : 1e5) + (boxIn && !boxIn.contains(el) ? 5e4 : 0);
+      if (ax0 === 'y' && s < 5e4 && stickyOf(el) && stickyOf(el) !== liveSticky) s += 2e4; // 창 아래에 붙어 있는 버튼(닫기 등)은 목록을 다 내려간 뒤에
+      if (s < bs) { bs = s; best = c; }
+    }
+    if (best) { mark(best.el); return true; }
+    if (jump) return false;
+    // 더 갈 곳이 없으면 그 방향으로 굴리기 (긴 글·아직 안 불러온 목록)
+    const ax = (dir === 'left' || dir === 'right') ? 'x' : 'y', s2 = scroller(live, ax), k = (dir === 'down' || dir === 'right') ? 1 : -1;
+    if (s2) { if (ax === 'y') s2.scrollBy(0, k * vh() * 0.45); else s2.scrollBy(k * vw() * 0.45, 0); }
+  }
+
+  // ---- 누르기: 확인 = 누르기, 길게 = 메뉴. 새로 뜬 팝업 메뉴가 있으면 그 안으로 ----
+  const keyOf = (c) => c.el;
+  function afterAct(opener, before) {
+    setTimeout(() => {
+      const list = candidates(document.body);
+      const fresh = list.filter(c => !before.has(keyOf(c)));
+      if (opener.isConnected && fresh.length) {
+        // 새로 생긴 것들을 감싼, 떠 있는 상자(position absolute·fixed) = 팝업
+        let ca = fresh[0].el;
+        for (const c of fresh) while (ca && !ca.contains(c.el)) ca = ca.parentElement;
+        let box = null;
+        for (let p = ca; p && p !== document.body; p = p.parentElement) {
+          const s = getComputedStyle(p).position;
+          if ((s === 'absolute' || s === 'fixed') && !p.contains(opener)) { box = p; break; }
+          if (p.contains(opener)) break;
+        }
+        if (box) { trap = box; trapOpener = opener; const f = first(fresh); if (f) mark(f.el); return; }
+      }
+      const sc = scope();
+      if (!alive(cur, sc)) { const f = first(candidates(sc), true); if (f) mark(f.el); } // 화면이 바뀜 → 새 화면의 첫 항목
+    }, 300);
+  }
+  const clickAt = (el) => { // 누른 자리(가운데)를 알려 주며 누르기: 그 자리에 뜨는 메뉴가 엉뚱한 곳에 뜨지 않게
+    const r = el.getBoundingClientRect();
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+  };
+  const snapshot = () => new Set(candidates(document.body).map(keyOf));
+  function press(el) {
+    const before = snapshot();
+    if (el.matches('.pl')) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }));
+    else if (el.tagName === 'LABEL') { const i = el.querySelector('input') || (el.htmlFor && document.getElementById(el.htmlFor)); clickAt(i || el); }
+    else clickAt(el);
+    afterAct(el, before);
+  }
+  function longPress(el) {
+    const before = snapshot();
+    const r0 = el.getBoundingClientRect();
+    if (el._tvMenu) el._tvMenu();
+    else if (el.oncontextmenu) el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r0.left + Math.min(r0.width / 2, 200), clientY: r0.top + r0.height / 2 }));
+    else {
+      const m = el.querySelector('[data-a=more],.more,[title*="메뉴"],[aria-label*="메뉴"],[title*="더보기"]');
+      if (m) clickAt(m);
+      else { const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); }
+    }
+    afterAct(el, before);
+  }
+
+  const KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+  let longT = null, longDone = false, downEl = null;
+  const held = {}; // 누르고 있는 방향키
+  window.addEventListener('keyup', (e) => { if (KEYS[e.key]) delete held[e.key]; }, true);
+  window.addEventListener('blur', () => { for (const k in held) delete held[k]; });
+  window.addEventListener('keydown', (e) => {
+    const dir = KEYS[e.key];
+    const a = document.activeElement;
+    if (dir) {
+      if (TEXT(a) && a === cur) { // 글자 칸: ←/→ 커서, 글이 여러 줄이면 ↑/↓도
+        if (dir === 'left' || dir === 'right') { if (a.tagName !== 'SELECT') return; }
+        else if (a.tagName === 'TEXTAREA' && a.value && ((dir === 'up' && a.selectionStart > 0) || (dir === 'down' && a.selectionEnd < a.value.length))) return;
+      }
+      if (a && a.tagName === 'INPUT' && a.type === 'range' && a === cur && (dir === 'left' || dir === 'right')) return; // 막대: 값 바꾸기
+      const fs = fsEl();
+      if (fs && cur && fs.contains(cur)) { // 조작 막대가 숨었으면 버튼 고른 것도 풀기 (←/→ 다시 앞뒤 이동)
+        const pl = fs.matches('.pl') ? fs : fs.querySelector('.pl');
+        if (pl && !pl.classList.contains('ui') && !pl.classList.contains('paused') && cur !== pl) { cur.classList.remove('tvf'); cur = null; }
+      }
+      if (fs && !trap && !(cur && fs.contains(cur) && cur !== fs && !cur.matches('.pl'))) { // 전체 화면 영상에서 버튼을 안 골랐을 때
+        if (dir === 'left' || dir === 'right') return; // 앞뒤로 이동 (원래 동작)
+        e.preventDefault(); e.stopImmediatePropagation();
+        wake(fs.querySelector('.pl') || fs);
+        const list = candidates(fs).filter(c => !c.el.matches(WAKE));
+        let best = null; for (const c of list) if (!best || c.r.bottom > best.r.bottom + 4 || (Math.abs(c.r.bottom - best.r.bottom) <= 4 && c.r.left < best.r.left)) best = c; // 아래 조작 막대의 왼쪽부터
+        if (best) mark(best.el);
+        return;
+      }
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (held[e.key] === 'out') return; // 이미 목록 밖으로 나감: 손을 뗄 때까지 그대로
+      if (e.repeat || held[e.key]) { if (move(dir, true)) { held[e.key] = 'out'; return; } }
+      held[e.key] = true;
+      move(dir);
+      return;
+    }
+    if (e.key === 'Enter' || e.key === 'NumpadEnter') {
+      if (TEXT(a) && a === cur && a.tagName !== 'SELECT') return; // 글자 칸에서 입력 끝 (원래 동작)
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.repeat) return;
+      const sc = scope();
+      if (!alive(cur, sc)) {
+        const fs = fsEl();
+        if (fs) { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true })); return; }
+        const f = first(candidates(sc), true); if (f) mark(f.el); return;
+      }
+      if (TEXT(cur)) { // 글자 칸·고르기 상자: 키보드·목록 열기
+        try { cur.focus(); } catch (x) { }
+        if (cur.tagName === 'SELECT') { try { cur.showPicker(); } catch (x) { } }
+        else { try { AND.showIme && AND.showIme(); } catch (x) { } }
+        return;
+      }
+      downEl = cur; longDone = false;
+      clearTimeout(longT);
+      longT = setTimeout(() => { if (downEl && downEl.isConnected) { longDone = true; longPress(downEl); } }, 600);
+    }
+  }, true);
+  window.addEventListener('keyup', (e) => {
+    if (e.key !== 'Enter' && e.key !== 'NumpadEnter') return;
+    if (!downEl) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    clearTimeout(longT);
+    const el = downEl; downEl = null;
+    if (!longDone && el.isConnected) press(el);
+  }, true);
+  // 손가락이나 마우스를 쓰면 테두리 숨기기
+  window.addEventListener('pointerdown', (e) => { if (e.isTrusted && cur) { cur.classList.remove('tvf'); } }, true);
+})();

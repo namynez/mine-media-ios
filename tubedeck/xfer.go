@@ -34,9 +34,10 @@ var xfer = struct {
 }{}
 
 type xferPayload struct {
-	YT   []cookie `json:"yt,omitempty"`
-	Acct *Account `json:"acct,omitempty"`
-	TV   []cookie `json:"tv,omitempty"`
+	Accts []xpAcct `json:"accts,omitempty"` // 저장된 계정 전부 (새 앱). 아래 YT·Acct는 예전 앱용 (지금 계정 하나)
+	YT    []cookie `json:"yt,omitempty"`
+	Acct  *Account `json:"acct,omitempty"`
+	TV    []cookie `json:"tv,omitempty"`
 }
 
 func registerXfer(mux *http.ServeMux) {
@@ -95,6 +96,17 @@ func registerXfer(mux *http.ServeMux) {
 			return
 		}
 		out := map[string]any{}
+		if len(p.Accts) > 0 { // 계정 여러 개
+			res := xpImport(p.Accts, p.TV)
+			out["yt"] = len(res.Accounts) > 0
+			if len(res.Accounts) > 0 {
+				out["name"] = strings.Join(res.Accounts, ", ")
+			}
+			out["tv"] = res.TV
+			out["accounts"] = res.Accounts
+			writeJSON(w, out)
+			return
+		}
 		if len(p.YT) > 0 {
 			loginTarget = randHex(5)
 			saveLoginCookies(p.YT)
@@ -191,6 +203,7 @@ func xferRemote(w http.ResponseWriter, r *http.Request) {
 		tvAuth.Lock()
 		p.TV = append(p.TV, tvAuth.jar...)
 		tvAuth.Unlock()
+		p.Accts, _ = xpCollect()
 		plain, _ := json.Marshal(p)
 		blk, _ := aes.NewCipher(key)
 		gcm, _ := cipher.NewGCM(blk)
