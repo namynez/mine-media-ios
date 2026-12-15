@@ -79,6 +79,7 @@ let nativeAudioJS = """
     measure(id) { return new Promise(res => { const k = ++seq; pend[k] = res; post({ op: 'measure', id: String(id), k: k }); setTimeout(() => { if (pend[k]) { delete pend[k]; res(null); } }, 90000); }); },
     _measured(k, L) { const r = pend[k]; if (r) { delete pend[k]; r(L); } },
     levels: null, levelsAt: 0,
+    live(o) { post(Object.assign({ op: 'live' }, o)); }, // 잠금 화면 카드
     viz(on) { if (this._vz === !!on) return; this._vz = !!on; post({ op: 'viz', on: !!on }); }, // 정보창 소리 그래프
     _lv(a) { this.levels = a; this.levelsAt = performance.now(); },
     _cmd(a, d) { const h = H[a]; if (typeof h === 'function') { try { h(Object.assign({ action: a }, d || {})); } catch (e) { } return true; } return false; },
@@ -339,7 +340,10 @@ final class NativeAudio: NSObject {
         let v = (0..<voices.count).contains(i) ? voices[i] : nil
         switch op {
         case "src": v?.setSource(d["url"] as? String ?? "")
-        case "play": lead = i; lastActive = Date(); v?.play()
+        case "play":
+            lead = i; lastActive = Date(); v?.play()
+            if let env = v?.envelope { LiveCard.shared.setWave(env) }
+        case "live": LiveCard.shared.update(d)
         case "meta": setMeta(d)
         case "viz": setViz((d["on"] as? Bool) ?? false)
         case "pause": v?.pause()
@@ -444,6 +448,32 @@ final class Voice {
     }
 
     var retried = false
+    var envelope: [UInt8]?
+
+    // 곡을 40칸으로 나눠 칸마다 음량(RMS) → 0~100 (가장 큰 칸이 100)
+    static func envelope(_ url: URL) -> [UInt8]? {
+        guard let f = try? AVAudioFile(forReading: url) else { return nil }
+        let fmt = f.processingFormat, total = f.length, N = 40
+        guard total > 0, let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 16384) else { return nil }
+        var sums = [Double](repeating: 0, count: N), cnts = [Int](repeating: 0, count: N)
+        var pos: AVAudioFramePosition = 0
+        while pos < total {
+            do { try f.read(into: buf, frameCount: 16384) } catch { break }
+            let n = Int(buf.frameLength)
+            guard n > 0, let ch = buf.floatChannelData else { break }
+            var i = 0
+            while i < n {
+                let b = min(N - 1, Int(Double(pos + AVAudioFramePosition(i)) / Double(total) * Double(N)))
+                let x = Double(ch[0][i]); sums[b] += x * x; cnts[b] += 1
+                i += 8
+            }
+            pos += AVAudioFramePosition(n)
+        }
+        let rms = (0..<N).map { cnts[$0] > 0 ? sqrt(sums[$0] / Double(cnts[$0])) : 0 }
+        let mx = rms.max() ?? 0
+        guard mx > 0 else { return [UInt8](repeating: 8, count: N) }
+        return rms.map { UInt8(max(8, min(100, ($0 / mx) * 100))) }
+    }
     func setSource(_ u: String, retry: Bool = false) {
         if !retry { retried = false }
         gen += 1
@@ -475,6 +505,15 @@ final class Voice {
                     try FileManager.default.moveItem(at: loc, to: dst)
                     let f = try AVAudioFile(forReading: dst)
                     self.tmp = dst; self.file = f
+                    self.envelope = nil
+                    DispatchQueue.global(qos: .utility).async { // 곡 전체 음량 모양 (잠금 화면 카드)
+                        let env = Voice.envelope(dst)
+                        DispatchQueue.main.async {
+                            guard self.url == u, let env else { return }
+                            self.envelope = env
+                            if self.owner.lead == self.i { LiveCard.shared.setWave(env) }
+                        }
+                    }
                     // 파일 형식(표본 빈도·채널)에 맞춰 다시 연결 (뒤의 믹서가 맞춰 줌)
                     let cur = self.player.outputFormat(forBus: 0), nf = f.processingFormat
                     if cur.sampleRate != nf.sampleRate || cur.channelCount != nf.channelCount { // 형식이 같으면 다시 잇지 않음 (잇는 순간 잡음이 날 수 있어)

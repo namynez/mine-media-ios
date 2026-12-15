@@ -1399,6 +1399,7 @@ function normNote(gdb){
   return ' · 음량 보정 ' + (gdb > 0 ? '+' : '') + gdb.toFixed(1) + 'dB';
 }
 function setNorm(on){
+  setTimeout(() => { if (typeof liveCard === 'function') liveCard(); }, 0);
   normOn = on; store.set('norm', on);
   $('bNorm').classList.toggle('on', on);
   $('bNorm').title = on ? '음량 평준화 켜짐: 곡마다 다른 음량을 비슷하게 맞춤 (누르면 끄기)' : '음량 평준화 꺼짐 (누르면 켜기)';
@@ -1477,6 +1478,7 @@ function showNow(s, res){
   $('bgart').style.backgroundImage = srcs.length ? 'url("' + srcs[0].replace(/"/g,'') + '")' : '';
   $('lbBg').style.backgroundImage = $('bgart').style.backgroundImage;
   if (typeof NG !== 'undefined') NG.info(s.title, s.artist, srcs[0] || '');
+  if (typeof liveCard === 'function') liveCard();
   if ('mediaSession' in navigator){
     navigator.mediaSession.metadata = new MediaMetadata({ title: s.title, artist: s.artist, album: s.album || '',
       artwork: srcs.map(u => ({src: location.origin + u, sizes: '500x500', type: 'image/jpeg'})) });
@@ -1691,6 +1693,7 @@ $('bar').addEventListener('mousedown', e => {
 
 function setPlayIcon(playing){
   if (typeof NG !== 'undefined') NG.state(playing);
+  if (typeof liveCard === 'function') liveCard();
   $('playIcon').innerHTML = playing ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
 }
 let bootReady = false, bootWantPlay = false;
@@ -2287,6 +2290,7 @@ let xfSec = store.get('xfade', 0), xfBusy = false;
 /* ---------- 취침 타이머 ---------- */
 let sleepAt = 0, sleepEnd = false, sleepTimer = null, sleepFading = false;
 function setSleep(min){
+  setTimeout(() => { if (typeof liveCard === 'function') liveCard(); }, 0);
   sleepAt = 0; sleepEnd = false; clearInterval(sleepTimer); sleepFading = false;
   if (min === 'end') sleepEnd = true;
   else if (min > 0) sleepAt = Date.now() + min * 60000;
@@ -2341,6 +2345,7 @@ function applyEq(){
   eqPre.gain.setTargetAtTime(Math.pow(10, -boost * 0.35 / 20), now, 0.08);   // 키운 만큼 앞에서 조금만 줄임 (나머지는 리미터가 찢어짐 방지) — 많이 줄이면 EQ가 티가 안 남
 }
 async function setEq(k, quiet){
+  setTimeout(() => { if (typeof liveCard === 'function') liveCard(); }, 0);
   eqKey = EQ_PRESETS[k] ? k : 'flat'; store.set('eq', eqKey);
   const b = $('bEq'); b.classList.toggle('eqon', eqKey !== 'flat'); b.textContent = eqKey === 'flat' ? 'EQ' : EQ_PRESETS[eqKey][0];
   b.title = '이퀄라이저: ' + EQ_PRESETS[eqKey][0];
@@ -3532,6 +3537,7 @@ const NG = {
       if (!best || bs < .12){ this.col = def; return; }
       const h = best[0];
       this.col = ['hsl(' + h + ',85%,78%)', 'hsl(' + ((h + 50) % 360) + ',80%,72%)'];
+      liveCard();
     } catch (e){ this.col = def; } };
     im.onerror = () => { this.col = def; };
     im.src = img;
@@ -3615,6 +3621,28 @@ const NG = {
     this.raf = requestAnimationFrame(() => this.draw());
   },
 };
+// ---- 아이폰 잠금 화면 카드 (실시간 현황): 목록·순서, 이전·다음 곡, 설정 상태, 그래프 색 ----
+function liveCard(){
+  if (!window.MMNative || !MMNative.live) return;
+  clearTimeout(liveCard.t);
+  liveCard.t = setTimeout(() => {
+    const s = songs[cur];
+    if (!s || radioOn){ MMNative.live({ off: true }); return; }
+    let pi = -1;
+    for (let k = hist.length - 1; k >= 0; k--) if (hist[k].q === queue.id && hist[k].i !== cur){ pi = hist[k].i; break; }
+    if (pi < 0 && cur > 0) pi = cur - 1;
+    const ni = computeNext();
+    const brief = x => x ? { t: x.title || '', a: x.artist || '', img: imgSources(x)[0] || '' } : null;
+    const hex = c => { const x = liveCard.cx || (liveCard.cx = document.createElement('canvas').getContext('2d')); x.fillStyle = '#9be7ff'; x.fillStyle = c; return x.fillStyle; };
+    const tags = [];
+    if (normOn) tags.push('평준화 켬');
+    if (eqKey !== 'flat' && EQ_PRESETS[eqKey]) tags.push('EQ · ' + EQ_PRESETS[eqKey][0]);
+    if (sleepAt) tags.push('취침 ' + new Date(sleepAt).toTimeString().slice(0, 5) + ' 끝');
+    MMNative.live({ list: queue.title || '', pos: cur + 1, total: songs.length, cur: s.title || '',
+      prev: pi >= 0 && songs[pi] ? brief(songs[pi]) : null, next: ni !== cur && songs[ni] ? brief(songs[ni]) : null,
+      c1: hex(NG.col[0]), c2: hex(NG.col[1]), tags, playing: !A[ai].paused });
+  }, 700);
+}
 function rgb2hsl(r, g, b){ r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; if (mx === mn) return [0, 0, l];
   const d = mx - mn, s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn); let h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [Math.round(h * 60), s, l]; }
 $('bGlass').classList.toggle('on', NG.on);
