@@ -3,6 +3,8 @@ import AVFoundation
 import WebKit
 import MediaPlayer
 import UIKit
+import Accelerate
+import QuartzCore
 
 // 아이폰 오디오 엔진으로 재생 (MineMusic iOS).
 // 화면(웹)은 오디오 요소 2개(A[0]·A[1]) 대신 같은 모양의 대리 객체(MMNative)를 조작하고, 여기서 실제 소리를 냄.
@@ -76,6 +78,9 @@ let nativeAudioJS = """
     eq(g) { post({ op: 'eq', g: g.map(Number) }); },
     measure(id) { return new Promise(res => { const k = ++seq; pend[k] = res; post({ op: 'measure', id: String(id), k: k }); setTimeout(() => { if (pend[k]) { delete pend[k]; res(null); } }, 90000); }); },
     _measured(k, L) { const r = pend[k]; if (r) { delete pend[k]; r(L); } },
+    levels: null, levelsAt: 0,
+    viz(on) { if (this._vz === !!on) return; this._vz = !!on; post({ op: 'viz', on: !!on }); }, // 정보창 소리 그래프
+    _lv(a) { this.levels = a; this.levelsAt = performance.now(); },
     _cmd(a, d) { const h = H[a]; if (typeof h === 'function') { try { h(Object.assign({ action: a }, d || {})); } catch (e) { } return true; } return false; },
     _ev(i, t, d) {
       const a = voices[i]; if (!a) return; d = d || {};
@@ -141,6 +146,63 @@ final class NativeAudio: NSObject {
         if idle < 90 { web?.evaluateJavaScript("0") { _, _ in } }
         if !busy && idle > 120 && engine.isRunning { engine.pause() }
         if busy && Int(Date().timeIntervalSince1970) % 5 == 0 { updateNowPlaying() } // 위치 보정
+    }
+
+    // ---- 정보창 소리 그래프: 나가는 소리를 30칸 주파수 크기로 (화면이 켜져 있을 때만, 초당 15번) ----
+    private var vizOn = false
+    private var lastViz: CFTimeInterval = 0
+    private let fft = vDSP.FFT(log2n: 10, radix: .radix2, ofType: DSPSplitComplex.self)
+    private let win = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: 1024, isHalfWindow: false)
+
+    func setViz(_ on: Bool) {
+        if on == vizOn { return }
+        vizOn = on
+        let mix = engine.mainMixerNode
+        if on {
+            mix.installTap(onBus: 0, bufferSize: 1024, format: mix.outputFormat(forBus: 0)) { [weak self] buf, _ in self?.analyze(buf) }
+        } else {
+            mix.removeTap(onBus: 0)
+        }
+    }
+
+    private func analyze(_ buf: AVAudioPCMBuffer) {
+        let now = CACurrentMediaTime()
+        if now - lastViz < 0.066 { return }
+        lastViz = now
+        guard let ch = buf.floatChannelData, let fft, Int(buf.frameLength) >= 1024 else { return }
+        let nch = Int(buf.format.channelCount)
+        var x = [Float](repeating: 0, count: 1024)
+        for c in 0..<nch { x = vDSP.add(x, UnsafeBufferPointer(start: ch[c], count: 1024)) }
+        x = vDSP.multiply(x, win)
+        var inRe = [Float](repeating: 0, count: 512), inIm = [Float](repeating: 0, count: 512)
+        var outRe = [Float](repeating: 0, count: 512), outIm = [Float](repeating: 0, count: 512)
+        var mag = [Float](repeating: 0, count: 512)
+        inRe.withUnsafeMutableBufferPointer { ir in inIm.withUnsafeMutableBufferPointer { ii in
+            outRe.withUnsafeMutableBufferPointer { orr in outIm.withUnsafeMutableBufferPointer { oi in
+                var input = DSPSplitComplex(realp: ir.baseAddress!, imagp: ii.baseAddress!)
+                var output = DSPSplitComplex(realp: orr.baseAddress!, imagp: oi.baseAddress!)
+                x.withUnsafeBufferPointer { xp in
+                    xp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: 512) { vDSP_ctoz($0, 2, &input, 1, 512) }
+                }
+                fft.forward(input: input, output: &output)
+                mag.withUnsafeMutableBufferPointer { mp in vDSP_zvabs(&output, 1, mp.baseAddress!, 1, 512) }
+            } }
+        } }
+        let sr = buf.format.sampleRate, hz = sr / 1024, N = 30
+        var lv = [Double](repeating: 0, count: N)
+        for i in 0..<N {
+            let f0 = 50 * pow(14000.0 / 50, Double(i) / Double(N)), f1 = 50 * pow(14000.0 / 50, Double(i + 1) / Double(N))
+            let a = max(1, Int(f0 / hz)), b = min(511, max(a + 1, Int((f1 / hz).rounded(.up))))
+            var m: Float = 0
+            for k in a..<b { m = max(m, mag[k]) }
+            let db = 20 * log10(Double(m) / 512 + 1e-9)          // 대략 -90..0
+            lv[i] = (max(0, min(1, (db + 62) / 52)) * 100).rounded() / 100
+        }
+        let js = "window.MMNative && MMNative._lv([" + lv.map { String($0) }.joined(separator: ",") + "])"
+        DispatchQueue.main.async {
+            guard UIApplication.shared.applicationState == .active else { return }
+            self.web?.evaluateJavaScript(js) { _, _ in }
+        }
     }
 
     // ---- 잠금 화면·제어 센터 (이전/다음 곡, 진행 막대) ----
@@ -279,6 +341,7 @@ final class NativeAudio: NSObject {
         case "src": v?.setSource(d["url"] as? String ?? "")
         case "play": lead = i; lastActive = Date(); v?.play()
         case "meta": setMeta(d)
+        case "viz": setViz((d["on"] as? Bool) ?? false)
         case "pause": v?.pause()
         case "seek": v?.seek((d["t"] as? Double) ?? 0)
         case "vol": v?.setVolume(Float((d["v"] as? Double) ?? 1))

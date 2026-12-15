@@ -694,6 +694,7 @@
       <button id="bMini" title="미니 플레이어로 전환"><svg viewBox="0 0 24 24"><path d="M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z"/></svg></button>
       <button id="bEq" class="pill" title="이퀄라이저">EQ</button>
       <button id="bNorm" class="pill on" title="음량 평준화: 곡마다 다른 음량을 비슷하게 맞춤">평준화</button>
+      <button id="bGlass" class="pill on" title="재생 중에 화면 가운데에 곡 정보와 소리 그래프를 띄움 (눌러도 아래 화면이 그대로 눌림)">정보창</button>
       <button id="bMute" title="음소거"><svg viewBox="0 0 24 24" id="volIcon"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg></button>
       <input type="range" id="vol" min="0" max="100" value="80" title="볼륨">
     </div>
@@ -1308,7 +1309,7 @@ $('lyPlus').onclick = () => userOffset(lyrOffset + 0.5);
 // 곡 전체의 평균 음량(400ms 구간 RMS, 조용한 구간 제외)을 재서 목표 음량에 맞게 키우거나 줄임.
 // 키울 때 소리가 찢어지지 않도록 맨 끝에 리미터(압축기)를 둠. 측정값은 프로그램에 저장해 재사용.
 const LOUD_TARGET = -14;            // 목표 평균 음량 (dBFS RMS)
-let actx = null, gnodes = [null, null], normOn = true, graphOK = false, eqPre = null, eqNodes = [];
+let actx = null, gnodes = [null, null], normOn = true, graphOK = false, eqPre = null, eqNodes = [], anl = null;
 /* 멈춘 동안에는 소리 장치를 놓아 줌: 평준화·EQ 처리가 켜져 있으면 멈춰도 '무음'이 계속 나가서
    블루투스 이어폰·자동차가 아직 재생 중으로 알고 ⏯ 를 눌러도 '멈춤'만 보내던 문제 */
 let actxIdleT = null;
@@ -1331,7 +1332,8 @@ async function setupGraph(){
     if (actx.state !== 'running'){ actx.close().catch(()=>{}); actx = null; return false; }   // 소리가 끊길 위험 → 평준화 없이 재생
     const lim = actx.createDynamicsCompressor();
     lim.threshold.value = -1.5; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
-    lim.connect(actx.destination);
+    anl = actx.createAnalyser(); anl.fftSize = 2048; anl.smoothingTimeConstant = 0.72; // 정보창 소리 그래프
+    lim.connect(anl); anl.connect(actx.destination);
     // 이퀄라이저: 저음 · 중저음 · 중음 · 중고음 · 고음 + 앞단 음량
     eqPre = actx.createGain(); let last = eqPre;
     eqNodes = EQ_BANDS.map(([type, f, q]) => { const b = actx.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q) b.Q.value = q; b.gain.value = 0; last.connect(b); last = b; return b; });
@@ -1474,6 +1476,7 @@ function showNow(s, res){
   fillImg($('art'), srcs, '♪'); fillImg($('mini'), srcs, '');
   $('bgart').style.backgroundImage = srcs.length ? 'url("' + srcs[0].replace(/"/g,'') + '")' : '';
   $('lbBg').style.backgroundImage = $('bgart').style.backgroundImage;
+  if (typeof NG !== 'undefined') NG.info(s.title, s.artist, srcs[0] || '');
   if ('mediaSession' in navigator){
     navigator.mediaSession.metadata = new MediaMetadata({ title: s.title, artist: s.artist, album: s.album || '',
       artwork: srcs.map(u => ({src: location.origin + u, sizes: '500x500', type: 'image/jpeg'})) });
@@ -1517,7 +1520,7 @@ async function playIndex(i, opt){
   setStatus(res.local ? (res.tx ? '변환하는 중… (처음 한 번만)' : '파일 여는 중…') : '오디오 불러오는 중…', 'busy');
   stallTimer = setTimeout(() => { if (t === token && el.currentTime < 0.5) failSkip(t, '응답이 없어 다음 곡으로 넘어갑니다'); }, 45000);
   // 음량 평준화: 처음 듣는 곡이면 재생 전에 측정 (최대 3초 기다림, 늦으면 재생하면서 부드럽게 맞춤)
-  if ((normOn || eqKey !== 'flat') && await setupGraph()){
+  if ((normOn || eqKey !== 'flat' || (typeof NG !== 'undefined' && NG.on)) && await setupGraph()){
     if (!res.local && !gainCache.has(res.id)){
       setStatus('음량 맞추는 중…', 'busy');
       const m = measure(res.id);
@@ -1687,6 +1690,7 @@ $('bar').addEventListener('mousedown', e => {
 });
 
 function setPlayIcon(playing){
+  if (typeof NG !== 'undefined') NG.state(playing);
   $('playIcon').innerHTML = playing ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
 }
 let bootReady = false, bootWantPlay = false;
@@ -2552,6 +2556,7 @@ function showStation(st){
   $('bgart').style.backgroundImage = ''; $('lbBg').style.backgroundImage = '';
   lyrToken++; lyr = null; lyrMsg('라디오를 듣는 중이에요. 방송에는 가사가 나오지 않아요.');
   resetProgress(); $('tcur').textContent = '● LIVE'; $('tdur').textContent = '';
+  if (typeof NG !== 'undefined') NG.info(st.name, '인터넷 라디오 · ' + st.freq, '');
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({title: st.name, artist: '인터넷 라디오 · ' + st.freq, album: st.desc});
   setTimeout(() => publish(true), 0);
 }
@@ -3468,6 +3473,69 @@ const FolderPicker = {
     });
   },
 };
+</script>
+<div id="ng" aria-hidden="true"><div class="ngTop"><div class="ngArt" id="ngArt"></div><div class="ngTx"><b id="ngT"></b><span id="ngA"></span></div></div><canvas id="ngC" width="600" height="130"></canvas></div>
+<style>
+/* 재생 정보창: 화면 가운데 투명한 유리. 눌림을 막지 않음(pointer-events:none), 멈추면 사라짐 */
+#ng{position:fixed;left:50%;top:50%;z-index:2000;width:min(320px,84vw);padding:14px 16px 10px;border-radius:22px;pointer-events:none;color:#fff;
+ background:linear-gradient(160deg,rgba(255,255,255,.14),rgba(255,255,255,.04) 50%,rgba(255,255,255,.08));-webkit-backdrop-filter:blur(6px) saturate(160%);backdrop-filter:blur(6px) saturate(160%);
+ border:1px solid rgba(255,255,255,.28);box-shadow:inset 0 1px 1px rgba(255,255,255,.5),0 10px 30px rgba(0,0,0,.22);
+ opacity:0;transform:translate(-50%,-50%) scale(.94);transition:opacity .4s ease,transform .4s ease;text-shadow:0 1px 3px rgba(0,0,0,.55)}
+#ng.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#ng .ngTop{display:flex;gap:11px;align-items:center}
+#ng .ngArt{width:46px;height:46px;flex:none;border-radius:11px;background:rgba(255,255,255,.15) center/cover no-repeat;box-shadow:0 0 0 1px rgba(255,255,255,.3)}
+#ng .ngTx{min-width:0}#ng b,#ng span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ng b{font-size:15px;font-weight:600}#ng span{font-size:12px;opacity:.85;margin-top:3px}
+#ng canvas{display:block;width:100%;height:58px;margin-top:10px}
+html.mmFull #ng{display:none}
+</style>
+<script>
+// ---- 재생 정보창 ----
+const NG = {
+  on: store.get('glass', true), playing: false, raf: 0, lv: new Float32Array(30), t0: 0,
+  el: $('ng'), cv: $('ngC'),
+  info(t, a, img){ $('ngT').textContent = t || ''; $('ngA').textContent = a || ''; $('ngArt').style.backgroundImage = img ? 'url("' + img.replace(/"/g, '') + '")' : ''; },
+  state(p){ this.playing = !!p; this.upd(); },
+  set(on){ this.on = on; store.set('glass', on); $('bGlass').classList.toggle('on', on); if (on && this.playing && !window.MMNative && !actx && !radioOn) setupGraph(); this.upd(); },
+  upd(){
+    const show = this.on && this.playing && !document.hidden;
+    this.el.classList.toggle('on', show);
+    if (window.MMNative && MMNative.viz) MMNative.viz(show);
+    if (show && !this.raf) this.raf = requestAnimationFrame(() => this.draw());
+  },
+  // 소리 크기: 웹 오디오 분석기(PC·안드로이드) / 아이폰 오디오 엔진 / 없으면 잔잔한 움직임
+  levels(){
+    const N = this.lv.length, out = new Float32Array(N);
+    if (anl && actx && actx.state === 'running'){
+      const d = this.fd || (this.fd = new Uint8Array(anl.frequencyBinCount)); anl.getByteFrequencyData(d);
+      const hz = actx.sampleRate / anl.fftSize;
+      for (let i = 0; i < N; i++){ const f0 = 50 * Math.pow(14000 / 50, i / N), f1 = 50 * Math.pow(14000 / 50, (i + 1) / N);
+        let a = Math.floor(f0 / hz), b = Math.max(a + 1, Math.ceil(f1 / hz)), s = 0; for (let k = a; k < b && k < d.length; k++) s = Math.max(s, d[k]); out[i] = Math.pow(s / 255, 1.6); }
+      return out;
+    }
+    if (window.MMNative && MMNative.levels && performance.now() - MMNative.levelsAt < 400){ const L = MMNative.levels; for (let i = 0; i < N; i++) out[i] = L[i] || 0; return out; }
+    const t = performance.now() / 1000; for (let i = 0; i < N; i++) out[i] = 0.18 + 0.14 * Math.sin(t * 2.1 + i * 0.5) * Math.sin(t * 0.7 + i * 0.21);
+    return out;
+  },
+  draw(){
+    this.raf = 0;
+    if (!this.el.classList.contains('on')){ return; }
+    const L = this.levels(), N = L.length, c = this.cv.getContext('2d'), W = this.cv.width, H = this.cv.height;
+    for (let i = 0; i < N; i++){ const v = L[i]; this.lv[i] = v > this.lv[i] ? v : this.lv[i] * 0.86 + v * 0.14; }
+    c.clearRect(0, 0, W, H);
+    const gap = 6, bw = (W - gap * (N - 1)) / N, mid = H / 2;
+    const g = c.createLinearGradient(0, 0, W, 0); g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(1, 'rgba(190,225,255,.95)');
+    c.fillStyle = g; c.shadowColor = 'rgba(255,255,255,.6)'; c.shadowBlur = 8;
+    for (let i = 0; i < N; i++){
+      const h = Math.max(4, this.lv[i] * (H - 6)), x = i * (bw + gap), r = Math.min(bw / 2, 4);
+      c.beginPath(); if (c.roundRect) c.roundRect(x, mid - h / 2, bw, h, r); else c.rect(x, mid - h / 2, bw, h); c.fill();
+    }
+    this.raf = requestAnimationFrame(() => this.draw());
+  },
+};
+$('bGlass').classList.toggle('on', NG.on);
+$('bGlass').onclick = () => NG.set(!NG.on);
+document.addEventListener('visibilitychange', () => NG.upd());
 </script>
 </body>
 </html>
