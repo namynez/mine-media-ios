@@ -3628,10 +3628,10 @@ function liveCard(){
   liveCard.t = setTimeout(() => {
     const s = songs[cur];
     if (!s || radioOn){ MMNative.live({ off: true }); return; }
-    let pi = -1;
-    for (let k = hist.length - 1; k >= 0; k--) if (hist[k].q === queue.id && hist[k].i !== cur){ pi = hist[k].i; break; }
-    if (pi < 0 && cur > 0) pi = cur - 1;
     const ni = computeNext();
+    // 이전 곡: 순서대로 들을 때는 목록의 바로 앞 곡, 섞어 들을 때는 마지막으로 들은 곡 (다음 곡과 같으면 빼고)
+    let pi = shuffle ? -1 : cur - 1;
+    if (shuffle) for (let k = hist.length - 1; k >= 0; k--) if (hist[k].q === queue.id && hist[k].i !== cur && hist[k].i !== ni){ pi = hist[k].i; break; }
     const brief = x => x ? { t: x.title || '', a: x.artist || '', img: imgSources(x)[0] || '' } : null;
     const hex = c => { const x = liveCard.cx || (liveCard.cx = document.createElement('canvas').getContext('2d')); x.fillStyle = '#9be7ff'; x.fillStyle = c; return x.fillStyle; };
     const tags = [];
