@@ -3474,26 +3474,62 @@ const FolderPicker = {
   },
 };
 </script>
-<div id="ng" aria-hidden="true"><div class="ngTop"><div class="ngArt" id="ngArt"></div><div class="ngTx"><b id="ngT"></b><span id="ngA"></span></div></div><canvas id="ngC" width="600" height="130"></canvas></div>
+<div id="ng" aria-hidden="true">
+  <div class="ngTop"><div class="ngArt" id="ngArt"></div><div class="ngTx"><b id="ngT"></b><span id="ngA"></span></div>
+    <button class="ngBtn ngMove" id="ngMove" title="눌러서 끌면 위치를 옮겨요"><svg viewBox="0 0 24 24"><path d="M12 2 8.5 5.5h2.5V11H5.5V8.5L2 12l3.5 3.5V13H11v5.5H8.5L12 22l3.5-3.5H13V13h5.5v2.5L22 12l-3.5-3.5V11H13V5.5h2.5z"/></svg></button></div>
+  <div class="ngGr"><canvas id="ngC" width="600" height="130"></canvas>
+    <button class="ngBtn ngKind" id="ngKind" title="그래프 모양 바꾸기"><svg viewBox="0 0 24 24"><path d="M4 20h2V10H4zm5 0h2V4H9zm5 0h2v-7h-2zm5 0h2V8h-2z"/></svg></button></div>
+  <i class="ngLbl" id="ngLbl"></i>
+</div>
 <style>
-/* 재생 정보창: 화면 가운데 투명한 유리. 눌림을 막지 않음(pointer-events:none), 멈추면 사라짐 */
-#ng{position:fixed;left:50%;top:50%;z-index:2000;width:min(320px,84vw);padding:14px 16px 10px;border-radius:22px;pointer-events:none;color:#fff;
+/* 재생 정보창: 투명한 유리. 버튼 두 개만 눌리고 나머지는 아래 화면이 그대로 눌림. 멈추면 사라짐 */
+#ng{position:fixed;left:50%;top:50%;z-index:2000;width:min(330px,86vw);padding:13px 12px 10px 15px;border-radius:22px;pointer-events:none;color:#fff;
  background:linear-gradient(160deg,rgba(255,255,255,.14),rgba(255,255,255,.04) 50%,rgba(255,255,255,.08));-webkit-backdrop-filter:blur(6px) saturate(160%);backdrop-filter:blur(6px) saturate(160%);
  border:1px solid rgba(255,255,255,.28);box-shadow:inset 0 1px 1px rgba(255,255,255,.5),0 10px 30px rgba(0,0,0,.22);
- opacity:0;transform:translate(-50%,-50%) scale(.94);transition:opacity .4s ease,transform .4s ease;text-shadow:0 1px 3px rgba(0,0,0,.55)}
-#ng.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
-#ng .ngTop{display:flex;gap:11px;align-items:center}
+ opacity:0;visibility:hidden;transform:translate(-50%,-50%) scale(.94);transition:opacity .4s ease,transform .4s ease,visibility .4s;text-shadow:0 1px 3px rgba(0,0,0,.55)}
+#ng.on{opacity:1;visibility:visible;transform:translate(-50%,-50%) scale(1)}
+#ng.drag{transition:none;box-shadow:inset 0 1px 1px rgba(255,255,255,.5),0 16px 40px rgba(0,0,0,.35)}
+#ng .ngTop,#ng .ngGr{display:flex;gap:11px;align-items:center}
 #ng .ngArt{width:46px;height:46px;flex:none;border-radius:11px;background:rgba(255,255,255,.15) center/cover no-repeat;box-shadow:0 0 0 1px rgba(255,255,255,.3)}
-#ng .ngTx{min-width:0}#ng b,#ng span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ng .ngTx{min-width:0;flex:1}#ng b,#ng span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ng b{font-size:15px;font-weight:600}#ng span{font-size:12px;opacity:.85;margin-top:3px}
-#ng canvas{display:block;width:100%;height:58px;margin-top:10px}
+#ng .ngGr{margin-top:10px;gap:6px}
+#ng canvas{display:block;flex:1;min-width:0;height:58px}
+#ng .ngBtn{pointer-events:auto;flex:none;width:30px;height:30px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;cursor:pointer;
+ background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.25);color:#fff;-webkit-tap-highlight-color:transparent}
+#ng .ngBtn svg{width:16px;height:16px;fill:currentColor;opacity:.9}
+#ng .ngBtn:active{background:rgba(255,255,255,.28)}
+#ng .ngMove{touch-action:none;cursor:grab}#ng.drag .ngMove{cursor:grabbing;background:rgba(255,255,255,.3)}
+#ng .ngLbl{position:absolute;right:50px;bottom:22px;font-style:normal;font-size:11px;padding:3px 9px;border-radius:10px;background:rgba(0,0,0,.35);opacity:0;transition:opacity .3s}
+#ng .ngLbl.on{opacity:1}
 </style>
 <script>
 // ---- 재생 정보창 ----
 const NG = {
-  on: store.get('glass', true), playing: false, raf: 0, lv: new Float32Array(30), t0: 0,
-  el: $('ng'), cv: $('ngC'),
-  info(t, a, img){ $('ngT').textContent = t || ''; $('ngA').textContent = a || ''; $('ngArt').style.backgroundImage = img ? 'url("' + img.replace(/"/g, '') + '")' : ''; },
+  on: store.get('glass', true), playing: false, raf: 0, lv: new Float32Array(32), pk: new Float32Array(32),
+  kind: store.get('ngKind', 0), col: ['#9be7ff', '#c3a8ff'], el: $('ng'), cv: $('ngC'),
+  KINDS: ['막대', '바닥 막대', '물결선', '산 모양', '점', '원형', '거울 물결'],
+  info(t, a, img){
+    $('ngT').textContent = t || ''; $('ngA').textContent = a || '';
+    $('ngArt').style.backgroundImage = img ? 'url("' + img.replace(/"/g, '') + '")' : '';
+    this.tint(img);
+  },
+  // 앨범 그림의 대표 색으로 그래프 색을 맞춤 (없으면 얼음빛 하늘색 → 연보라)
+  tint(img){
+    const def = ['#9be7ff', '#c3a8ff'];
+    if (!img){ this.col = def; return; }
+    const im = new Image();
+    im.onload = () => { try {
+      const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d'); x.drawImage(im, 0, 0, 24, 24);
+      const d = x.getImageData(0, 0, 24, 24).data; let best = null, bs = -1;
+      for (let i = 0; i < d.length; i += 4){ const [h, sat, l] = rgb2hsl(d[i], d[i+1], d[i+2]); const sc = sat * (1 - Math.abs(l - .55) * 1.6); if (sc > bs){ bs = sc; best = [h, sat, l]; } }
+      if (!best || bs < .12){ this.col = def; return; }
+      const h = best[0];
+      this.col = ['hsl(' + h + ',85%,78%)', 'hsl(' + ((h + 50) % 360) + ',80%,72%)'];
+    } catch (e){ this.col = def; } };
+    im.onerror = () => { this.col = def; };
+    im.src = img;
+  },
   state(p){ this.playing = !!p; this.upd(); },
   set(on){ this.on = on; store.set('glass', on); $('bGlass').classList.toggle('on', on); if (on && this.playing && !window.MMNative && !actx && !radioOn) setupGraph(); this.upd(); },
   upd(){
@@ -3501,6 +3537,19 @@ const NG = {
     this.el.classList.toggle('on', show);
     if (window.MMNative && MMNative.viz) MMNative.viz(show);
     if (show && !this.raf) this.raf = requestAnimationFrame(() => this.draw());
+  },
+  // 위치: 화면 크기에 대한 비율로 저장 (가로·세로가 바뀌어도 비슷한 자리)
+  place(){
+    const p = store.get('ngPos', null); if (!p) return;
+    const w = this.el.offsetWidth || 320, h = this.el.offsetHeight || 140;
+    const x = Math.max(w / 2 + 4, Math.min(innerWidth - w / 2 - 4, p.x * innerWidth));
+    const y = Math.max(h / 2 + 4, Math.min(innerHeight - h / 2 - 4, p.y * innerHeight));
+    this.el.style.left = x + 'px'; this.el.style.top = y + 'px';
+  },
+  next(){
+    this.kind = (this.kind + 1) % this.KINDS.length; store.set('ngKind', this.kind);
+    const l = $('ngLbl'); l.textContent = this.KINDS[this.kind]; l.classList.add('on');
+    clearTimeout(this.lblT); this.lblT = setTimeout(() => l.classList.remove('on'), 900);
   },
   // 소리 크기: 웹 오디오 분석기(PC·안드로이드) / 아이폰 오디오 엔진 / 없으면 잔잔한 움직임
   levels(){
@@ -3512,29 +3561,72 @@ const NG = {
         let a = Math.floor(f0 / hz), b = Math.max(a + 1, Math.ceil(f1 / hz)), s = 0; for (let k = a; k < b && k < d.length; k++) s = Math.max(s, d[k]); out[i] = Math.pow(s / 255, 1.6); }
       return out;
     }
-    if (window.MMNative && MMNative.levels && performance.now() - MMNative.levelsAt < 400){ const L = MMNative.levels; for (let i = 0; i < N; i++) out[i] = L[i] || 0; return out; }
+    if (window.MMNative && MMNative.levels && performance.now() - MMNative.levelsAt < 400){ const L = MMNative.levels, M = L.length;
+      for (let i = 0; i < N; i++){ const f = i * (M - 1) / (N - 1), a = Math.floor(f), t = f - a; out[i] = (L[a] || 0) * (1 - t) + (L[Math.min(M - 1, a + 1)] || 0) * t; } return out; }
     const t = performance.now() / 1000; for (let i = 0; i < N; i++) out[i] = 0.18 + 0.14 * Math.sin(t * 2.1 + i * 0.5) * Math.sin(t * 0.7 + i * 0.21);
     return out;
   },
   draw(){
     this.raf = 0;
-    if (!this.el.classList.contains('on')){ return; }
-    const L = this.levels(), N = L.length, c = this.cv.getContext('2d'), W = this.cv.width, H = this.cv.height;
-    for (let i = 0; i < N; i++){ const v = L[i]; this.lv[i] = v > this.lv[i] ? v : this.lv[i] * 0.86 + v * 0.14; }
+    if (!this.el.classList.contains('on')) return;
+    const L = this.levels(), N = L.length, c = this.cv.getContext('2d');
+    const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(this.cv.clientWidth * dpr) || 600, H = Math.round(this.cv.clientHeight * dpr) || 130;
+    if (this.cv.width !== W || this.cv.height !== H){ this.cv.width = W; this.cv.height = H; }
+    for (let i = 0; i < N; i++){ const v = L[i]; this.lv[i] = v > this.lv[i] ? v : this.lv[i] * 0.84 + v * 0.16; this.pk[i] = Math.max(this.lv[i], this.pk[i] - 0.012); }
     c.clearRect(0, 0, W, H);
-    const gap = 6, bw = (W - gap * (N - 1)) / N, mid = H / 2;
-    const g = c.createLinearGradient(0, 0, W, 0); g.addColorStop(0, 'rgba(255,255,255,.95)'); g.addColorStop(1, 'rgba(190,225,255,.95)');
-    c.fillStyle = g; c.shadowColor = 'rgba(255,255,255,.6)'; c.shadowBlur = 8;
-    for (let i = 0; i < N; i++){
-      const h = Math.max(4, this.lv[i] * (H - 6)), x = i * (bw + gap), r = Math.min(bw / 2, 4);
-      c.beginPath(); if (c.roundRect) c.roundRect(x, mid - h / 2, bw, h, r); else c.rect(x, mid - h / 2, bw, h); c.fill();
+    const g = c.createLinearGradient(0, 0, W, 0); g.addColorStop(0, this.col[0]); g.addColorStop(1, this.col[1]);
+    const gv = c.createLinearGradient(0, H, 0, 0); gv.addColorStop(0, this.col[1]); gv.addColorStop(1, this.col[0]);
+    c.shadowColor = this.col[0]; c.shadowBlur = 6 * dpr; c.fillStyle = g; c.strokeStyle = g; c.lineJoin = c.lineCap = 'round';
+    const lv = this.lv, pad = 3 * dpr, mid = H / 2, rr = (x, y, w, h, r) => { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); c.fill(); };
+    const pts = (amp, base, dir) => { const p = []; for (let i = 0; i < N; i++) p.push([i / (N - 1) * W, base + dir * Math.max(1.5 * dpr, lv[i] * amp)]); return p; };
+    const curve = (p) => { c.moveTo(p[0][0], p[0][1]); for (let i = 1; i < p.length; i++){ const mx = (p[i-1][0] + p[i][0]) / 2, my = (p[i-1][1] + p[i][1]) / 2; c.quadraticCurveTo(p[i-1][0], p[i-1][1], mx, my); } c.lineTo(p[p.length-1][0], p[p.length-1][1]); };
+    switch (this.kind){
+      case 0: { const gap = 5 * dpr, bw = (W - gap * (N - 1)) / N; for (let i = 0; i < N; i++){ const h = Math.max(3 * dpr, lv[i] * (H - pad * 2)); rr(i * (bw + gap), mid - h / 2, bw, h, bw / 2); } break; }
+      case 1: { const gap = 4 * dpr, bw = (W - gap * (N - 1)) / N; c.fillStyle = gv;
+        for (let i = 0; i < N; i++){ const h = Math.max(2 * dpr, lv[i] * (H - 8 * dpr)); rr(i * (bw + gap), H - h, bw, h, 2 * dpr); c.globalAlpha = .9; rr(i * (bw + gap), H - this.pk[i] * (H - 8 * dpr) - 5 * dpr, bw, 2.5 * dpr, 1); c.globalAlpha = 1; } break; }
+      case 2: { c.lineWidth = 2.4 * dpr; c.beginPath(); curve(pts(H - pad * 2, H - pad, -1)); c.stroke(); c.globalAlpha = .35; c.lineWidth = 1.2 * dpr; c.beginPath(); curve(pts((H - pad * 2) * .6, H - pad, -1)); c.stroke(); c.globalAlpha = 1; break; }
+      case 3: { const a = c.createLinearGradient(0, 0, 0, H); a.addColorStop(0, this.col[0]); a.addColorStop(1, 'rgba(255,255,255,0)');
+        c.beginPath(); c.moveTo(0, H); curve(pts(H - pad * 2, H, -1)); c.lineTo(W, H); c.closePath(); c.globalAlpha = .55; c.fillStyle = a; c.fill(); c.globalAlpha = 1;
+        c.lineWidth = 1.8 * dpr; c.beginPath(); curve(pts(H - pad * 2, H, -1)); c.stroke(); break; }
+      case 4: { const rows = 7, cw = W / N, chh = H / rows, r = Math.min(cw, chh) * .32; c.shadowBlur = 4 * dpr;
+        for (let i = 0; i < N; i++){ const on = Math.round(lv[i] * rows); for (let k = 0; k < rows; k++){ c.globalAlpha = k < on ? 1 : .12; c.beginPath(); c.arc(i * cw + cw / 2, H - k * chh - chh / 2, r, 0, 7); c.fill(); } } c.globalAlpha = 1; break; }
+      case 5: { const cx = W / 2, cy = H / 2, r0 = H * .22, rm = H * .5 - pad, M = N * 2; c.lineWidth = Math.max(2 * dpr, (2 * Math.PI * r0 / M) * .55); c.strokeStyle = gv;
+        for (let k = 0; k < M; k++){ const v = lv[k < N ? k : M - 1 - k], ang = k / M * Math.PI * 2 - Math.PI / 2, r1 = r0 + Math.max(1.5 * dpr, v * (rm - r0));
+          c.beginPath(); c.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0); c.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1); c.stroke(); }
+        c.globalAlpha = .35; c.beginPath(); c.arc(cx, cy, r0 - 3 * dpr, 0, 7); c.lineWidth = 1 * dpr; c.stroke(); c.globalAlpha = 1; break; }
+      case 6: { const amp = mid - pad; c.beginPath(); curve(pts(amp, mid, -1)); const q = pts(amp, mid, 1).reverse(); for (const [x, y] of q) c.lineTo(x, y); c.closePath(); c.globalAlpha = .4; c.fill(); c.globalAlpha = 1;
+        c.lineWidth = 1.6 * dpr; c.beginPath(); curve(pts(amp, mid, -1)); c.stroke(); c.beginPath(); curve(pts(amp, mid, 1)); c.stroke(); break; }
     }
+    c.shadowBlur = 0;
     this.raf = requestAnimationFrame(() => this.draw());
   },
 };
+function rgb2hsl(r, g, b){ r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; if (mx === mn) return [0, 0, l];
+  const d = mx - mn, s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn); let h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [Math.round(h * 60), s, l]; }
 $('bGlass').classList.toggle('on', NG.on);
 $('bGlass').onclick = () => NG.set(!NG.on);
 document.addEventListener('visibilitychange', () => NG.upd());
+$('ngKind').addEventListener('click', (e) => { e.stopPropagation(); NG.next(); });
+// 옮기기 버튼을 누른 채로 끌면 위치가 바뀜
+(() => {
+  const h = $('ngMove'); let sx, sy, ox, oy, id = null;
+  h.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation(); id = e.pointerId; try { h.setPointerCapture(id); } catch (er) {}
+    const r = NG.el.getBoundingClientRect(); ox = r.left + r.width / 2; oy = r.top + r.height / 2; sx = e.clientX; sy = e.clientY; NG.el.classList.add('drag');
+  });
+  h.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    const w = NG.el.offsetWidth, hh = NG.el.offsetHeight;
+    const x = Math.max(w / 2 + 4, Math.min(innerWidth - w / 2 - 4, ox + e.clientX - sx)), y = Math.max(hh / 2 + 4, Math.min(innerHeight - hh / 2 - 4, oy + e.clientY - sy));
+    NG.el.style.left = x + 'px'; NG.el.style.top = y + 'px';
+  });
+  const end = (e) => { if (e.pointerId !== id) return; id = null; NG.el.classList.remove('drag');
+    store.set('ngPos', { x: parseFloat(NG.el.style.left) / innerWidth, y: parseFloat(NG.el.style.top) / innerHeight }); };
+  h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+  h.addEventListener('click', (e) => e.stopPropagation());
+  addEventListener('resize', () => NG.place());
+  NG.place();
+})();
 </script>
 </body>
 </html>
