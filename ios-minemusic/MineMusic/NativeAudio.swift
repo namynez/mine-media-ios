@@ -135,6 +135,7 @@ final class NativeAudio: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(cfgChange), name: .AVAudioEngineConfigurationChange, object: engine)
         NotificationCenter.default.addObserver(self, selector: #selector(interrupt(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         setupRemote()
+        LiveCard.shared.onChange = { [weak self] in self?.updateNowPlaying() }
         pinger = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     }
 
@@ -273,7 +274,8 @@ final class NativeAudio: NSObject {
     func updateNowPlaying() {
         let v = voices[lead]
         var info: [String: Any] = [MPMediaItemPropertyTitle: meta["title"] ?? "", MPMediaItemPropertyArtist: meta["artist"] ?? "", MPMediaItemPropertyAlbumTitle: meta["album"] ?? ""]
-        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        let prog = v.duration.isFinite && v.duration > 0 ? v.position / v.duration : 0
+        if let a = LiveCard.shared.artwork(progress: prog) ?? artwork { info[MPMediaItemPropertyArtwork] = a } // 정보를 얹은 앨범 그림
         if v.av != nil { info[MPNowPlayingInfoPropertyIsLiveStream] = true }
         else if v.duration.isFinite && v.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = v.duration }
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = v.position
@@ -285,13 +287,14 @@ final class NativeAudio: NSObject {
         meta = ["title": d["title"] as? String ?? "", "artist": d["artist"] as? String ?? "", "album": d["album"] as? String ?? ""]
         let art = d["art"] as? String ?? ""
         if art != artURL {
-            artURL = art; artwork = nil
+            artURL = art; artwork = nil; LiveCard.shared.setBase(nil)
             if let u = URL(string: art), !art.isEmpty {
                 session.dataTask(with: u) { [weak self] data, _, _ in
                     guard let self, let data, let img = UIImage(data: data) else { return }
                     DispatchQueue.main.async {
                         guard self.artURL == art else { return }
                         self.artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+                        LiveCard.shared.setBase(img)
                         self.updateNowPlaying()
                     }
                 }.resume()
@@ -342,7 +345,7 @@ final class NativeAudio: NSObject {
         case "src": v?.setSource(d["url"] as? String ?? "")
         case "play":
             lead = i; lastActive = Date(); v?.play()
-            if let env = v?.envelope { LiveCard.shared.setWave(env) }
+            LiveCard.shared.setWave(v?.envelope ?? []) // 아직 못 쟀으면 비워 두고, 재면 채움
         case "live": LiveCard.shared.update(d)
         case "meta": setMeta(d)
         case "viz": setViz((d["on"] as? Bool) ?? false)
