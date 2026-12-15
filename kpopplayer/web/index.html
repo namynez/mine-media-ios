@@ -3475,7 +3475,7 @@ const FolderPicker = {
 };
 </script>
 <div id="ng" aria-hidden="true">
-  <div class="ngTop"><div class="ngArt" id="ngArt"></div><div class="ngTx"><b id="ngT"></b><span id="ngA"></span></div>
+  <div class="ngTop"><div class="ngArt" id="ngArt"></div><div class="ngTx"><b class="ngMq"><i id="ngT"></i></b><span class="ngMq"><i id="ngA"></i></span></div>
     <button class="ngBtn ngMove" id="ngMove" title="눌러서 끌면 위치를 옮겨요"><svg viewBox="0 0 24 24"><path d="M12 2 8.5 5.5h2.5V11H5.5V8.5L2 12l3.5 3.5V13H11v5.5H8.5L12 22l3.5-3.5H13V13h5.5v2.5L22 12l-3.5-3.5V11H13V5.5h2.5z"/></svg></button></div>
   <div class="ngGr"><canvas id="ngC" width="600" height="130"></canvas>
     <button class="ngBtn ngKind" id="ngKind" title="그래프 모양 바꾸기"><svg viewBox="0 0 24 24"><path d="M4 20h2V10H4zm5 0h2V4H9zm5 0h2v-7h-2zm5 0h2V8h-2z"/></svg></button></div>
@@ -3493,6 +3493,11 @@ const FolderPicker = {
 #ng .ngArt{width:46px;height:46px;flex:none;border-radius:11px;background:rgba(255,255,255,.15) center/cover no-repeat;box-shadow:0 0 0 1px rgba(255,255,255,.3)}
 #ng .ngTx{min-width:0;flex:1}#ng b,#ng span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #ng b{font-size:15px;font-weight:600}#ng span{font-size:12px;opacity:.85;margin-top:3px}
+/* 긴 제목은 천천히 옆으로 흘러가며 보여 줌 */
+#ng .ngMq{text-overflow:clip}#ng .ngMq i{display:inline-block;font-style:normal;padding-right:2px}
+#ng .ngMq.run{-webkit-mask:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent);mask:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)}
+#ng .ngMq.run i{animation:ngMq var(--t,8s) linear infinite}
+@keyframes ngMq{0%,18%{transform:translateX(0)}82%,100%{transform:translateX(var(--d,0))}}
 #ng .ngGr{margin-top:10px;gap:6px}
 #ng canvas{display:block;flex:1;min-width:0;height:58px}
 #ng .ngBtn{pointer-events:auto;flex:none;width:30px;height:30px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;cursor:pointer;
@@ -3511,6 +3516,7 @@ const NG = {
   KINDS: ['막대', '바닥 막대', '물결선', '산 모양', '점', '원형', '거울 물결'],
   info(t, a, img){
     $('ngT').textContent = t || ''; $('ngA').textContent = a || '';
+    setTimeout(() => this.marquee(), 50);
     $('ngArt').style.backgroundImage = img ? 'url("' + img.replace(/"/g, '') + '")' : '';
     this.tint(img);
   },
@@ -3530,7 +3536,15 @@ const NG = {
     im.onerror = () => { this.col = def; };
     im.src = img;
   },
-  state(p){ this.playing = !!p; this.upd(); },
+  // 칸보다 길면 흘러가게 (속도는 넘치는 길이에 맞춤: 초당 약 30px)
+  marquee(){
+    document.querySelectorAll('#ng .ngMq').forEach(box => {
+      const i = box.firstChild, over = i.scrollWidth - box.clientWidth;
+      box.classList.toggle('run', over > 2);
+      if (over > 2){ box.style.setProperty('--d', -(over + 12) + 'px'); box.style.setProperty('--t', Math.max(6, (over + 12) / 30 / 0.64) + 's'); }
+    });
+  },
+  state(p){ this.playing = !!p; this.upd(); if (p) setTimeout(() => this.marquee(), 60); },
   set(on){ this.on = on; store.set('glass', on); $('bGlass').classList.toggle('on', on); if (on && this.playing && !window.MMNative && !actx && !radioOn) setupGraph(); this.upd(); },
   upd(){
     const show = this.on && this.playing && !document.hidden;
@@ -3624,7 +3638,7 @@ $('ngKind').addEventListener('click', (e) => { e.stopPropagation(); NG.next(); }
     store.set('ngPos', { x: parseFloat(NG.el.style.left) / innerWidth, y: parseFloat(NG.el.style.top) / innerHeight }); };
   h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
   h.addEventListener('click', (e) => e.stopPropagation());
-  addEventListener('resize', () => NG.place());
+  addEventListener('resize', () => { NG.place(); NG.marquee(); });
   NG.place();
 })();
 </script>
