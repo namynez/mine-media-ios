@@ -5,6 +5,7 @@
 <link rel="icon" type="image/png" href="/icon.png">
 <title>최신가요 차트플레이어</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="/tvnav.js"></script>
 <style>
   :root{
     --bg:#0f1115; --panel:#161920; --panel2:#1b1f27; --line:#262a33; --text:#eef0f4; --sub:#9aa1ad;
@@ -614,11 +615,11 @@
           <div class="status" id="status"></div>
         </div>
       </div>
-      <div class="lyrhead">
+      <div class="lyrhead" data-tvskip>
         <b>가사</b><span id="lyrSrc"></span><span class="sp"></span>
         <button id="bBigLyr" title="가사 크게 보기">⤢ 크게</button><span>싱크</span><button id="lyMinus" title="가사를 0.5초 늦게">−0.5</button><span id="lyOff">0.0초</span><button id="lyPlus" title="가사를 0.5초 빠르게">+0.5</button>
       </div>
-      <div class="lyr" id="lyr"><div class="msg">재생이 시작되면 가사가 여기에 나와요.</div></div>
+      <div class="lyr" id="lyr" data-tvskip><div class="msg">재생이 시작되면 가사가 여기에 나와요.</div></div>
     </section>
 
     <section class="list">
@@ -1724,16 +1725,17 @@ function publish(force){
   const now = Date.now(); if (!force && now - pubT < 200) return; pubT = now;
   const s = radioOn ? {title: radioOn.name, artist: '라디오 · ' + radioOn.freq} : (songs[cur] || {});
   const el = A[ai];
-  if (radioOn){ bc.postMessage({type:'state', s:{title: s.title, artist: s.artist, rank: 0, album: '', srcs: [], playing: !el.paused, t: 0, d: 0, seek: false, lyric: '', status: curStatus, vol: muted ? 0 : +$('vol').value, shuffle}}); return; }
+  if (radioOn){ bc.postMessage({type:'state', s:{title: s.title, artist: s.artist, rank: 0, album: '', srcs: [], playing: !el.paused, t: 0, d: 0, seek: false, lyric: '', status: curStatus, vol: muted ? 0 : +$('vol').value, shuffle, radio: true}}); return; }
   bc.postMessage({type:'state', s:{
     title: s.title || '', artist: s.artist || '', rank: (queue.kind === 'chart' && !s._now) ? (s.rank || 0) : 0, album: s.album || '',
     srcs: cur >= 0 ? imgSources(s, curRes) : [], playing: !!(el && !el.paused && el.getAttribute('src')),
     t: el ? el.currentTime : 0, d: curDuration(), seek: canSeek(), lyric: curLyric, status: curStatus,
-    vol: muted ? 0 : +$('vol').value, shuffle }});
+    vol: muted ? 0 : +$('vol').value, shuffle, repeat: repeatMode }});
 }
 if (bc) bc.onmessage = e => {
   const m = e.data || {};
   if (m.type === 'hello') publish(true);
+  if (m.type === 'lvOn'){ if (typeof miniLv === 'function') miniLv(); return; } // 미니 플레이어가 소리 그래프를 원함
   if (m.type !== 'cmd') return;
   switch (m.c){
     case 'toggle': togglePlay(); break;
@@ -1741,7 +1743,8 @@ if (bc) bc.onmessage = e => {
     case 'prev': prev(); break;
     case 'fwd': seekBy(5); break;
     case 'back': seekBy(-5); break;
-    case 'shuffle': $('bShuffle').onclick(); break;
+    case 'shuffle': if (!radioOn) $('bShuffle').onclick(); break;
+    case 'repeat': if (!radioOn) $('bRepeat').onclick(); break;
     case 'seek': if (canSeek()){ A[ai].currentTime = m.v * curDuration(); syncLyrics(true); } break;
     case 'vol': $('vol').value = Math.max(0, Math.min(100, +$('vol').value + m.v)); $('vol').oninput(); break;
   }
@@ -1994,7 +1997,13 @@ document.addEventListener('click', e => {
   if (!m.classList.contains('on') || !menuAnchor || e.target.closest('#pmenu') || !menuAnchor.contains(e.target) || performance.now() - menuOpenAt <= 80) return;
   e.stopPropagation(); e.preventDefault(); closeMenu();
 }, true);
-$('scroller').addEventListener('scroll', closeMenu);
+// 마우스가 메뉴 위에 있으면 목록이 굴러도(곡이 바뀌어 저절로 굴러가는 경우 등) 메뉴를 닫지 않음
+let menuMouse = {x: -1, y: -1};
+document.addEventListener('mousemove', e => { menuMouse.x = e.clientX; menuMouse.y = e.clientY; }, {passive: true});
+const overMenu = () => { const m = $('pmenu'); if (!m.classList.contains('on')) return false; const r = m.getBoundingClientRect(); return menuMouse.x >= r.left - 12 && menuMouse.x <= r.right + 12 && menuMouse.y >= r.top - 12 && menuMouse.y <= r.bottom + 12; };
+$('scroller').addEventListener('scroll', () => { if (window.TVNav && TVNav.on) return; if (overMenu()) return; closeMenu(); }); // TV: 리모컨으로 움직이다 목록이 굴러도 메뉴는 그대로
+// 메뉴 위에서 휠을 굴리면 메뉴만 (끝까지 가도 뒤의 목록이 굴러가 메뉴가 닫히지 않게)
+$('pmenu').addEventListener('wheel', e => { const m = e.currentTarget; if (m.scrollHeight <= m.clientHeight + 1 || (e.deltaY < 0 && m.scrollTop <= 0) || (e.deltaY > 0 && m.scrollTop + m.clientHeight >= m.scrollHeight - 1)) e.preventDefault(); }, {passive: false});
 
 /* ---------- 순위 변화 ---------- */
 function chgInfo(c){
@@ -2910,17 +2919,17 @@ const RCUI = {
         ${d.on && !pair ? (() => {
           // 이미 등록한 폰: 접속 주소 QR (등록 아님, 언제나 같은 주소)
           const nets = d.nets || [], k = Math.min(this.osel || 0, Math.max(0, nets.length - 1)), n = nets[k];
-          const useName = !!d.nameUrl && this.amode !== 'ip';
+          const useName = !!d.nameUrl && this.amode === 'name';
           const url = useName ? d.nameUrl : n ? 'http://' + n.ip + ':' + d.port + '/' : '';
           return `<div class="setRow" style="display:block"><div class="sl2"><b>폰에서 열기 (이미 등록한 폰)</b><span>등록해 둔 폰은 이 QR 코드를 찍거나 아래 주소로 들어가면 바로 리모컨이 열려요. (등록이 아니라 접속 주소예요)</span></div>
-            ${d.nameUrl ? `<div class="nets"><span class="lbl">주소 방식:</span><button class="bt${useName ? ' pri' : ''}" data-m="name">이름 주소 (추천)</button><button class="bt${useName ? '' : ' pri'}" data-m="ip">IP 주소</button></div>` : ''}
+            ${d.nameUrl ? `<div class="nets"><span class="lbl">주소 방식:</span><button class="bt${useName ? ' pri' : ''}" data-m="name">이름 주소</button><button class="bt${useName ? '' : ' pri'}" data-m="ip">IP 주소</button></div>` : ''}
             ${!useName && nets.length > 1 ? `<div class="nets"><span class="lbl">폰이 연결된 네트워크:</span>${nets.map((x, i) => `<button class="bt${i === k ? ' pri' : ''}" data-o="${i}">${x.hotspot ? '📶 ' : ''}${ESC(x.label)}</button>`).join('')}</div>` : ''}
             ${url ? `<div class="qrw"><img src="/api/remote/qr.png?u=${encodeURIComponent(url)}" alt="접속 주소 QR"><div><div class="lbl">접속 주소</div><div class="url">${ESC(useName && d.nameShow ? d.nameShow : url)}</div>
               <div class="lbl" style="margin-top:8px;max-width:340px">${useName ? 'PC의 IP가 바뀌어도(공유기 자동 할당) 이 주소는 그대로예요. 홈 화면에 추가해 두면 계속 쓸 수 있어요. 폰과 PC가 같은 네트워크(같은 공유기의 와이파이·랜선, 또는 이 PC의 핫스팟)에 있어야 하고, 공유기 아래에 공유기를 또 달아 네트워크가 나뉘어 있으면 안 될 수 있어요. 접속이 안 되면 [IP 주소]를 이용하세요.' : 'IP 주소는 공유기가 PC 주소를 바꾸면 달라질 수 있어요.'}</div></div></div>` : ''}</div>`;
         })() : ''}
         ${d.on ? `<div class="setRow"><div class="sl2"><b>새 기기 등록</b><span>처음 쓰는 폰·태블릿만 한 번 등록하면 돼요. 등록용 QR 코드(10분 동안 유효)를 찍거나 번호를 넣으세요.</span></div><button class="bt${pair ? '' : ' pri'}" id="rcPair">${pair ? '등록 닫기' : '등록용 QR 보기'}</button></div>` : ''}
-        ${pair && pair.nameUrl ? `<div class="nets"><span class="lbl">주소 방식:</span><button class="bt${this.amode !== 'ip' ? ' pri' : ''}" data-m="name">이름 주소 (추천)</button><button class="bt${this.amode === 'ip' ? ' pri' : ''}" data-m="ip">IP 주소</button></div>` : ''}
-        ${pair && (!pair.nameUrl || this.amode === 'ip') && (pair.nets || []).length > 1 ? `<div class="nets"><span class="lbl">폰이 연결된 네트워크:</span>${pair.nets.map((n, i) => `<button class="bt${i === (pair.sel || 0) ? ' pri' : ''}" data-i="${i}">${n.hotspot ? '📶 ' : ''}${ESC(n.label)}</button>`).join('')}</div>` : ''}
+        ${pair && pair.nameUrl ? `<div class="nets"><span class="lbl">주소 방식:</span><button class="bt${this.amode === 'name' ? ' pri' : ''}" data-m="name">이름 주소</button><button class="bt${this.amode !== 'name' ? ' pri' : ''}" data-m="ip">IP 주소</button></div>` : ''}
+        ${pair && (!pair.nameUrl || this.amode !== 'name') && (pair.nets || []).length > 1 ? `<div class="nets"><span class="lbl">폰이 연결된 네트워크:</span>${pair.nets.map((n, i) => `<button class="bt${i === (pair.sel || 0) ? ' pri' : ''}" data-i="${i}">${n.hotspot ? '📶 ' : ''}${ESC(n.label)}</button>`).join('')}</div>` : ''}
         ${pair ? `<div class="qrw">${pair.qr ? `<img src="${pair.qr}" alt="QR 코드">` : ''}<div>
             ${pair.url ? `<div class="lbl">QR이 안 되면 폰의 사파리·크롬에서 이 주소로 들어가</div><div class="url">${ESC(pair.nameShow && pair.url === pair.nameUrl ? pair.nameShow : pair.url)}</div>` : ''}
             <div class="lbl" style="margin-top:10px">${pair.url ? '아래 번호를 넣으세요' : '연결 번호'}</div>
@@ -2940,7 +2949,7 @@ const RCUI = {
     m.querySelectorAll('.nets button[data-o]').forEach(b => b.onclick = () => { this.osel = +b.dataset.o; this.render(d); });
     m.querySelectorAll('.nets button[data-m]').forEach(b => b.onclick = () => {
       this.amode = b.dataset.m;
-      if (pair){ const useName = pair.nameUrl && this.amode !== 'ip', n = (pair.nets || [])[pair.sel || 0]; pair.url = useName ? pair.nameUrl : n && n.url; pair.qr = useName ? pair.nameQr : n && n.qr; }
+      if (pair){ const useName = pair.nameUrl && this.amode === 'name', n = (pair.nets || [])[pair.sel || 0]; pair.url = useName ? pair.nameUrl : n && n.url; pair.qr = useName ? pair.nameQr : n && n.qr; }
       this.render(d, pair);
     });
     const sb = m.querySelector('#rcSb'); if (sb) sb.onchange = async () => { await jpost('/api/remote/standby', {Standby: sb.checked}).catch(() => {}); this.render(await jget('/api/remote/info'), pair); };
@@ -2973,7 +2982,7 @@ const RCUI = {
   async pair(){
     try {
       const [p, d] = await Promise.all([jpost('/api/remote/pairing', {}), jget('/api/remote/info')]);
-      if (p.nameUrl && this.amode !== 'ip'){ p.url = p.nameUrl; p.qr = p.nameQr; }
+      if (p.nameUrl && this.amode === 'name'){ p.url = p.nameUrl; p.qr = p.nameQr; }
       this.render(d, p);
     } catch(e){ toast(e.message); }
   },
@@ -3623,8 +3632,11 @@ const NG = {
   },
 };
 // ---- 아이폰 잠금 화면 카드 (실시간 현황): 목록·순서, 이전·다음 곡, 설정 상태, 그래프 색 ----
+// 안드로이드는 재생 알림 그림(라디오 카드·그림 없는 곡 음표)에만 씀 (정보 카드 알림은 하지 않기로)
+const LIVE_AND = !window.MMNative && window.MMAndroid && typeof MMAndroid.live === 'function';
+const liveSend = o => { if (window.MMNative && MMNative.live) MMNative.live(o); else if (LIVE_AND) MMAndroid.live(JSON.stringify(o)); };
 function liveCard(){
-  if (!window.MMNative || !MMNative.live) return;
+  if (!(window.MMNative && MMNative.live) && !LIVE_AND) return;
   clearTimeout(liveCard.t);
   liveCard.t = setTimeout(() => {
     if (radioOn){ // 라디오: 방송사 색 카드 (앨범 그림이 없으므로 앱이 그려 넣음)
@@ -3632,11 +3644,11 @@ function liveCard(){
       let col = '';
       if (a){ const cs = getComputedStyle(a), m = (cs.backgroundImage + ' ' + cs.backgroundColor).match(/rgba?\([^)]*\)/); if (m) col = m[0]; }
       const hex = c => { const x = liveCard.cx || (liveCard.cx = document.createElement('canvas').getContext('2d')); x.fillStyle = '#3a5bd9'; x.fillStyle = c || '#3a5bd9'; return x.fillStyle; };
-      MMNative.live({ radio: true, name: st.name || '', freq: st.freq || '', desc: st.desc || '', group: st.group || '', c1: hex(col), playing: !A[ai].paused });
+      liveSend({ radio: true, name: st.name || '', freq: st.freq || '', desc: st.desc || '', group: st.group || '', c1: hex(col), playing: !A[ai].paused });
       return;
     }
     const s = songs[cur];
-    if (!s){ MMNative.live({ off: true }); return; }
+    if (!s){ liveSend({ off: true }); return; }
     const ni = computeNext();
     // 이전 곡: 순서대로 들을 때는 목록의 바로 앞 곡, 섞어 들을 때는 마지막으로 들은 곡 (다음 곡과 같으면 빼고)
     let pi = shuffle ? -1 : cur - 1;
@@ -3647,10 +3659,22 @@ function liveCard(){
     if (normOn) tags.push('평준화 켬');
     if (eqKey !== 'flat' && EQ_PRESETS[eqKey]) tags.push('EQ · ' + EQ_PRESETS[eqKey][0]);
     if (sleepAt) tags.push('취침 ' + new Date(sleepAt).toTimeString().slice(0, 5) + ' 끝');
-    MMNative.live({ list: queue.title || '', pos: cur + 1, total: songs.length, cur: s.title || '',
+    liveSend({ list: queue.title || '', pos: cur + 1, total: songs.length, cur: s.title || '',
       prev: pi >= 0 && songs[pi] ? brief(songs[pi]) : null, next: ni !== cur && songs[ni] ? brief(songs[ni]) : null,
       c1: hex(NG.col[0]), c2: hex(NG.col[1]), tags, playing: !A[ai].paused });
   }, 700);
+}
+// 미니 플레이어에 소리 크기 보내기 (미니가 1초마다 'lvOn' 을 보내는 동안만, 초당 20번)
+let lvWant = 0, lvT = 0;
+function miniLv(){
+  lvWant = Date.now() + 2500;
+  if (!actx && !radioOn && !window.MMNative) setupGraph();
+  if (lvT) return;
+  lvT = setInterval(() => {
+    if (Date.now() > lvWant || !bc){ clearInterval(lvT); lvT = 0; return; }
+    const el = A[ai]; if (!el || el.paused) return;
+    bc.postMessage({ type: 'lv', l: Array.from(NG.levels(), v => Math.round(v * 100) / 100), c: NG.col });
+  }, 50);
 }
 function rgb2hsl(r, g, b){ r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; if (mx === mn) return [0, 0, l];
   const d = mx - mn, s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn); let h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [Math.round(h * 60), s, l]; }

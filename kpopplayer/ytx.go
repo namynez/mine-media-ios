@@ -483,7 +483,7 @@ func ytxAudioCandidates(master string, base *url.URL) []string {
 	}
 	groupCodec := map[string]string{}
 	var lowVariant string
-	lowBW := 1 << 62
+	lowBW := int(^uint(0) >> 1)
 	for i, l := range lines {
 		if strings.HasPrefix(l, "#EXT-X-STREAM-INF") && i+1 < len(lines) {
 			a := hlsAttrMap(l)

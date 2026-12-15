@@ -59,9 +59,15 @@ const RC = {
     setTimeout(() => fetch('/api/remote/minimize', { method: 'POST' }).catch(() => { }), 900);
   },
   // PC 창이 전체 화면(F11)인지
-  isFs() { return matchMedia('(display-mode: fullscreen)').matches || !!this.fsOn; },
+  isFs() { if (window.TDAndroid) return !!this.fsOn; return matchMedia('(display-mode: fullscreen)').matches || !!this.fsOn; },
   // 보기 방식: '' 보통 · 'theater' 극장(영상이 창 가득) · 'fs' 전체 화면(창도 화면 가득)
   view(mode) {
+    if (window.TDAndroid) { // TV·폰: 앱 창이 이미 화면 가득 → 전체 화면 = 영상이 화면 가득 (극장 모드 없음)
+      this.fsOn = !!mode; document.body.classList.toggle('rcFill', !!mode);
+      setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
+      setTimeout(() => this.push(true), 600);
+      return;
+    }
     document.body.classList.toggle('rcFill', !!mode);
     const fs = this.isFs();
     if ((mode === 'fs') !== fs) { this.fsOn = mode === 'fs'; fetch('/api/remote/f11', { method: 'POST' }).catch(() => { }); }
@@ -217,7 +223,7 @@ if (REMOTE) {
   R.sv = { v: 0.5, muted: false }; R.sysOK = null;
   // 볼륨 막대가 바꿀 대상: 'pc' = PC 전체(Windows) 볼륨, 'app' = 영상(TubeDeck) 볼륨 (폰에 기억)
   try { R.vt = localStorage.getItem('rcVolTarget') || 'pc'; } catch (e) { R.vt = 'pc'; }
-  R.usePC = () => (R.vt === 'pc' || R.panelName === 'deck') && R.sysOK !== false; // 멀티뷰는 PC 볼륨만
+  R.usePC = () => !window.__HOSTTV && (R.vt === 'pc' || R.panelName === 'deck') && R.sysOK !== false; // 멀티뷰는 PC 볼륨만 · TV에서 띄운 리모컨은 영상 볼륨만
   R.svGet = async () => {
     if (document.hidden) return;
     try { const r = await fetch('/api/remote/sysvol', { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error); R.sv = j; R.sysOK = true; }
@@ -438,6 +444,7 @@ if (REMOTE) {
     $$v('.fill span').textContent = th ? '극장 모드 끄기' : '극장 모드'; $$v('.fill').classList.toggle('on', th);
     $$v('.fs span').textContent = fs ? '전체 화면 끄기' : '전체 화면'; $$v('.fs').classList.toggle('on', fs);
     $$v('.fill').style.display = $$v('.fs').style.display = st.kind === 'mini' || st.kind === 'deck' ? 'none' : '';
+    if (window.__HOSTTV) { $$v('.fill').style.display = 'none'; const vs = $$v('.vSeg'); if (vs) vs.style.display = 'none'; const dw = v.querySelector('.dWin'); if (dw) dw.style.display = 'none'; } // TV: 극장 모드·PC 볼륨 없음
     if (performance.now() - R.volAt > 1500) $$v('.rcV').value = Math.round((mm ? 0 : vv) * 100);
     if (R.panelName === 'deck') R.paintDeck(v, st);
     R.tick();
@@ -547,17 +554,17 @@ const RCUI = {
       ${d.on && !pair ? (() => {
         // 이미 등록한 폰: 접속 주소 QR (등록 아님, 언제나 같은 주소)
         const nets = d.nets || [], k = Math.min(this.osel || 0, Math.max(0, nets.length - 1)), n = nets[k];
-        const useName = !!d.nameUrl && this.amode !== 'ip';
+        const useName = !!d.nameUrl && this.amode === 'name';
         const url = useName ? d.nameUrl : n ? 'http://' + n.ip + ':' + d.port + '/' : '';
         return `<div class="setRow" style="display:block"><div class="sl"><b>폰에서 열기 (이미 등록한 폰)</b><span>등록해 둔 폰은 이 QR 코드를 찍거나 아래 주소로 들어가면 바로 리모컨이 열려요. (등록이 아니라 접속 주소예요)</span></div>
-          ${d.nameUrl ? `<div class="rcNets"><span class="lbl">주소 방식:</span><button class="btn sm${useName ? ' white' : ''}" data-m="name">이름 주소 (추천)</button><button class="btn sm${useName ? '' : ' white'}" data-m="ip">IP 주소</button></div>` : ''}
+          ${d.nameUrl ? `<div class="rcNets"><span class="lbl">주소 방식:</span><button class="btn sm${useName ? ' white' : ''}" data-m="name">이름 주소</button><button class="btn sm${useName ? '' : ' white'}" data-m="ip">IP 주소</button></div>` : ''}
           ${!useName && nets.length > 1 ? `<div class="rcNets"><span class="lbl">폰이 연결된 네트워크:</span>${nets.map((x, i) => `<button class="btn sm${i === k ? ' white' : ''}" data-o="${i}">${x.hotspot ? '📶 ' : ''}${esc(x.label)}</button>`).join('')}</div>` : ''}
           ${url ? `<div class="rcQr"><img src="/api/remote/qr.png?u=${encodeURIComponent(url)}" alt="접속 주소 QR"><div><div class="lbl">접속 주소</div><div class="url">${esc(useName && d.nameShow ? d.nameShow : url)}</div>
             <div class="lbl" style="margin-top:8px;max-width:340px">${useName ? 'PC의 IP가 바뀌어도(공유기 자동 할당) 이 주소는 그대로예요. 홈 화면에 추가해 두면 계속 쓸 수 있어요. 폰과 PC가 같은 네트워크(같은 공유기의 와이파이·랜선, 또는 이 PC의 핫스팟)에 있어야 하고, 공유기 아래에 공유기를 또 달아 네트워크가 나뉘어 있으면 안 될 수 있어요. 접속이 안 되면 [IP 주소]를 이용하세요.' : 'IP 주소는 공유기가 PC 주소를 바꾸면 달라질 수 있어요.'}</div></div></div>` : ''}</div>`;
       })() : ''}
       ${d.on ? `<div class="setRow"><div class="sl"><b>새 기기 등록</b><span>처음 쓰는 폰·태블릿만 한 번 등록하면 돼요. 등록용 QR 코드(10분 동안 유효)를 찍거나 번호를 넣으세요.</span></div><button class="btn ${pair ? '' : 'white '}rcPair">${pair ? '등록 닫기' : '등록용 QR 보기'}</button></div>` : ''}
-      ${pair && pair.nameUrl ? `<div class="rcNets"><span class="lbl">주소 방식:</span><button class="btn sm${this.amode !== 'ip' ? ' white' : ''}" data-m="name">이름 주소 (추천)</button><button class="btn sm${this.amode === 'ip' ? ' white' : ''}" data-m="ip">IP 주소</button></div>` : ''}
-      ${pair && (!pair.nameUrl || this.amode === 'ip') && (pair.nets || []).length > 1 ? `<div class="rcNets"><span class="lbl">폰이 연결된 네트워크:</span>${pair.nets.map((n, i) => `<button class="btn sm${i === (pair.sel || 0) ? ' white' : ''}" data-i="${i}">${n.hotspot ? '📶 ' : ''}${esc(n.label)}</button>`).join('')}</div>` : ''}
+      ${pair && pair.nameUrl ? `<div class="rcNets"><span class="lbl">주소 방식:</span><button class="btn sm${this.amode === 'name' ? ' white' : ''}" data-m="name">이름 주소</button><button class="btn sm${this.amode !== 'name' ? ' white' : ''}" data-m="ip">IP 주소</button></div>` : ''}
+      ${pair && (!pair.nameUrl || this.amode !== 'name') && (pair.nets || []).length > 1 ? `<div class="rcNets"><span class="lbl">폰이 연결된 네트워크:</span>${pair.nets.map((n, i) => `<button class="btn sm${i === (pair.sel || 0) ? ' white' : ''}" data-i="${i}">${n.hotspot ? '📶 ' : ''}${esc(n.label)}</button>`).join('')}</div>` : ''}
       ${pair ? `<div class="rcQr">${pair.qr ? `<img src="${pair.qr}" alt="QR 코드">` : ''}<div>
           ${pair.url ? `<div class="lbl">QR이 안 되면 폰의 사파리·크롬에서 이 주소로 들어가</div><div class="url">${esc(pair.nameShow && pair.url === pair.nameUrl ? pair.nameShow : pair.url)}</div>` : ''}
           <div class="lbl" style="margin-top:10px">${pair.url ? '아래 번호를 넣으세요' : '연결 번호'}</div><div class="code">${esc(pair.code)}</div><div class="lbl rcLeft"></div></div></div>
@@ -572,7 +579,7 @@ const RCUI = {
     box.querySelectorAll('.rcNets button[data-o]').forEach(b => b.onclick = () => { this.osel = +b.dataset.o; this.render(d); });
     box.querySelectorAll('.rcNets button[data-m]').forEach(b => b.onclick = () => {
       this.amode = b.dataset.m;
-      if (pair) { const useName = pair.nameUrl && this.amode !== 'ip', n = (pair.nets || [])[pair.sel || 0]; pair.url = useName ? pair.nameUrl : n && n.url; pair.qr = useName ? pair.nameQr : n && n.qr; }
+      if (pair) { const useName = pair.nameUrl && this.amode === 'name', n = (pair.nets || [])[pair.sel || 0]; pair.url = useName ? pair.nameUrl : n && n.url; pair.qr = useName ? pair.nameQr : n && n.qr; }
       this.render(d, pair);
     });
     const sbt = box.querySelector('.rcSb'); if (sbt) sbt.onclick = async () => { await API.send('/api/remote/standby', { Standby: !d.standby }).catch(() => { }); this.render(await API.get('/api/remote/info'), pair); };
@@ -602,7 +609,7 @@ const RCUI = {
   async pair() {
     try {
       const [p, d] = await Promise.all([API.send('/api/remote/pairing', {}), API.get('/api/remote/info')]);
-      if (p.nameUrl && this.amode !== 'ip') { p.url = p.nameUrl; p.qr = p.nameQr; }
+      if (p.nameUrl && this.amode === 'name') { p.url = p.nameUrl; p.qr = p.nameQr; }
       this.render(d, p);
     } catch (e) { toast(e.message); }
   },

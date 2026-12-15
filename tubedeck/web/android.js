@@ -422,6 +422,7 @@
     if (cmClose()) return true;
     if (typeof Shorts !== 'undefined' && Shorts.cmOpen && Shorts.root && Shorts.root.isConnected) { Shorts.toggleComments(false); return true; }
     const m = document.querySelector('.menu'); if (m) { m.remove(); return true; }
+    if (document.body.classList.contains('rcFill') && typeof RC !== 'undefined') { RC.view(''); return true; } // 폰 리모컨으로 켠 전체 화면 끄기
     const md = document.querySelector('#modal.on'); if (md) { md.classList.remove('on'); return true; }
     if (document.body.classList.contains('sideOpen')) { document.body.classList.remove('sideOpen'); return true; }
     if (Deck.mounted && Deck.drawerOpen) { Deck.closeDrawer(); return true; }

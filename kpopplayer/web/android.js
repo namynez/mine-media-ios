@@ -99,7 +99,7 @@
       for (const sh of document.styleSheets) { let rs; try { rs = sh.cssRules; } catch (e) { continue; } for (const r of rs) { const c = conv(r); if (c) out.push(c); } }
       const st = document.createElement('style');
       st.textContent = out.join('\n') + `
-        html.android #bRc, html.android #bMini, html.android #bMute, html.android #vol, html.android #verTag, html.android .pcOnly{display:none!important}
+        html.android:not(.tv) #bRc, html.android #bMini, html.android #bMute, html.android #vol, html.android #verTag, html.android .pcOnly{display:none!important}
         html.android .rcSwMenu{display:none!important}
         /* ===== 화면 크기별 배치 =====
            한 단(목록만): 폰 세로·가로, 접는 폰, 태블릿 세로  → 아래 재생 바: 작게(기본) / ⌃ 로 펼치기
@@ -265,7 +265,7 @@
         const box = m.querySelector('.setBox'); if (!box) return;
         box.querySelectorAll('.setRow').forEach(r => {
           const b = r.querySelector('.sl2 b'); const t = b ? b.textContent : '';
-          if (/최소화하면 미니|Windows 11|폰으로 조작|저장 위치|다른 기기와 동기화|리스트 백업/.test(t)) r.remove();
+          if (/최소화하면 미니|Windows 11|저장 위치|다른 기기와 동기화|리스트 백업/.test(t) || (/폰으로 조작/.test(t) && !(window.TVNav && TVNav.on))) r.remove(); // TV: 폰으로 조작은 남김
         });
         let cfg = {}; try { cfg = await jget('/api/phone/cfg'); } catch (e) { }
         const sec = box.querySelectorAll('.stSec')[1] || box.querySelector('.stSec');
@@ -282,6 +282,7 @@
           <div class="setRow"><div class="sl2"><b>모바일 데이터로 바뀌면 알려 주기</b><span>Wi-Fi가 끊겨 모바일 데이터로 넘어가면 한 번 알려 줘요.</span></div><label class="sw"><input type="checkbox" id="sCellNotice"${cfg.cellNotice !== false ? ' checked' : ''}><span></span></label></div>
           </div>`;
         const ref = sec.firstChild; while (rows.firstChild) sec.insertBefore(rows.firstChild, ref); // 적은 순서대로 맨 위에
+        if (window.TVNav && window.MMAndroid) { const tr = TVNav.row('sl2'); if (tr) sec.insertBefore(tr, sec.firstChild); }
         box.querySelector('#sPhSync').onclick = () => PhSync.open();
         box.querySelector('#sPhWait').onclick = () => SyncUI.open();
         const setC = (k, v, msg) => { DataCfg[k] = v; jpost('/api/phone/cfg', { [k]: v }).catch(() => { }); if (msg) toast(msg); };
@@ -297,6 +298,19 @@
         box.querySelector('#sCellNotice').onchange = (e) => setC('cellNotice', e.target.checked);
         const cr = box.querySelector('.cr'); if (cr) { let v = ''; try { v = AND.version(); } catch (e) { } cr.textContent = 'MineMusic ' + (window.MMiOS ? 'iOS ' : 'Android ') + (v || '?') + (APPVER ? ' (엔진 ' + APPVER + ')' : '') + ' · © octopusy'; }
       };
+    } catch (e) { }
+    // ---- TV: 폰으로 조작 창에서 PC 전용 줄 빼고, 'PC' 글자를 'TV'로 ----
+    try {
+      if (window.TVNav && TVNav.on && typeof RCUI !== 'undefined') {
+        const _rr = RCUI.render.bind(RCUI);
+        RCUI.render = function (d, pair) {
+          _rr(d, pair);
+          const m = document.getElementById('stModal'); if (!m) return;
+          m.querySelectorAll('.setRow').forEach(r => { const b = r.querySelector('.sl2 b'); if (b && /창을 닫아도|Windows 시작|폰이 연결되면/.test(b.textContent)) r.remove(); });
+          const w = document.createTreeWalker(m, NodeFilter.SHOW_TEXT); let n;
+          while ((n = w.nextNode())) if (n.nodeValue.includes('PC')) n.nodeValue = n.nodeValue.replace(/PC/g, 'TV').replace(/\s*처음 켤 때 Windows 방화벽[^.]*\./, '');
+        };
+      }
     } catch (e) { }
 
     // ---- 내 음악: 폰의 음악 파일 (권한 → 기본 폴더 읽기) ----

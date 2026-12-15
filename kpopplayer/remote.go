@@ -227,6 +227,14 @@ func lanNets() []lanNet {
 		return 3
 	}
 	sort.SliceStable(out, func(i, j int) bool { return rank(out[i]) < rank(out[j]) })
+	if len(out) == 0 { // 안드로이드 11 이상: 네트워크 목록을 못 읽음 → 밖으로 나가는 주소(와이파이)로
+		if c, err := net.Dial("udp", "8.8.8.8:53"); err == nil {
+			if a, ok := c.LocalAddr().(*net.UDPAddr); ok && a.IP.To4() != nil && a.IP.IsPrivate() {
+				out = append(out, lanNet{IP: a.IP.String(), Label: "와이파이"})
+			}
+			c.Close()
+		}
+	}
 	return out
 }
 
@@ -255,7 +263,9 @@ func rmStart() {
 		return
 	}
 	rm.err = ""
-	mdnsOnce.Do(startMDNS) // 이름 주소 (IP가 바뀌어도 같은 주소)
+	if !onAndroid { // 폰·TV는 이름 주소 없이 IP로
+		mdnsOnce.Do(startMDNS) // 이름 주소 (IP가 바뀌어도 같은 주소)
+	}
 	srv := &http.Server{Handler: rmHandler(appMux), ReadHeaderTimeout: 10 * time.Second}
 	rm.srv = srv
 	go srv.Serve(ln)
@@ -576,6 +586,9 @@ func rmOnPairLocked() string {
 			return "min"
 		}
 	}
+	if onAndroid {
+		return "stay" // TV·폰: 화면 그대로
+	}
 	return remoteOnPairDefault
 }
 
@@ -648,7 +661,11 @@ func rmHandler(next http.Handler) http.Handler {
 func rmInject(page []byte, tok string) []byte {
 	// 아이폰 노치·홈 막대 영역까지 쓰고, 버튼은 안전 영역 안쪽에 (env(safe-area-inset-*))
 	page = bytes.Replace(page, []byte(`initial-scale=1">`), []byte(`initial-scale=1, viewport-fit=cover">`), 1)
-	head := []byte(fmt.Sprintf(`<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="%s"><meta name="apple-mobile-web-app-status-bar-style" content="black"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.webmanifest"><script>window.__REMOTE=1;%s%s</script>`, remoteShortName, rkScript(tok), rmGuardScript(tok)))
+	tvFix := "" // TV·폰에서 띄운 리모컨: 폰 화면의 'PC'를 'TV'로
+	if onAndroid {
+		tvFix = `window.__HOSTTV=1;(function(){var s=document.createElement('style');s.textContent='.rcSw,.rcSwMenu{display:none!important}';(document.head||document.documentElement).appendChild(s)})();(function(){var R=/PC/g,t=function(n){if(n.nodeValue.indexOf('PC')>=0)n.nodeValue=n.nodeValue.replace(R,'TV')},f=function(r){var w=document.createTreeWalker(r,NodeFilter.SHOW_TEXT),n;while(n=w.nextNode())t(n)},go=function(){f(document.body);new MutationObserver(function(ms){ms.forEach(function(m){if(m.type==='characterData')t(m.target);m.addedNodes.forEach(function(x){if(x.nodeType===3)t(x);else if(x.nodeType===1)f(x)})})}).observe(document.body,{childList:true,subtree:true,characterData:true})};document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go):go()})();`
+	}
+	head := []byte(fmt.Sprintf(`<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="%s"><meta name="apple-mobile-web-app-status-bar-style" content="black"><link rel="apple-touch-icon" href="/icon.png"><link rel="manifest" href="/manifest.webmanifest"><script>window.__REMOTE=1;%s%s%s</script>`, remoteShortName, rkScript(tok), rmGuardScript(tok), tvFix))
 	i := bytes.Index(page, []byte("<script"))
 	if j := bytes.Index(page, []byte("</head>")); j >= 0 && (i < 0 || j < i) {
 		i = j

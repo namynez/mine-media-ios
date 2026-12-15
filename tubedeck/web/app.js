@@ -197,7 +197,13 @@ document.addEventListener('fullscreenchange', () => {
 });
 // 메뉴를 연 그 클릭이 문서까지 올라와 바로 닫지 않도록
 document.addEventListener('click', (e) => { if (openMenuEl && !e.target.closest('.menu') && performance.now() - menuOpenedAt > 60) closeMenus(); });
-document.addEventListener('scroll', (e) => { if (openMenuEl && e.target instanceof Node && openMenuEl.contains(e.target)) return; closeMenus(); }, true); // 메뉴 안(알림 목록 등)을 굴리는 건 닫지 않음
+// 마우스가 메뉴 위에 있으면 뒤 화면이 굴러도(저절로 굴러가는 목록 등) 메뉴를 닫지 않음
+const menuMouse = { x: -1, y: -1 };
+document.addEventListener('mousemove', (e) => { menuMouse.x = e.clientX; menuMouse.y = e.clientY; }, { passive: true });
+const overMenu = () => { if (!openMenuEl) return false; const r = openMenuEl.getBoundingClientRect(); return menuMouse.x >= r.left - 12 && menuMouse.x <= r.right + 12 && menuMouse.y >= r.top - 12 && menuMouse.y <= r.bottom + 12; };
+document.addEventListener('scroll', (e) => { if (window.TVNav && TVNav.on) return; if (openMenuEl && e.target instanceof Node && openMenuEl.contains(e.target)) return; if (overMenu()) return; closeMenus(); }, true);
+// 메뉴 위에서 휠을 굴리면 메뉴만 (끝까지 가도 뒤 화면이 굴러가 메뉴가 닫히지 않게)
+document.addEventListener('wheel', (e) => { const m = e.target instanceof Element && e.target.closest('.menu'); if (!m) return; if (m.scrollHeight <= m.clientHeight + 1 || (e.deltaY < 0 && m.scrollTop <= 0) || (e.deltaY > 0 && m.scrollTop + m.clientHeight >= m.scrollHeight - 1)) e.preventDefault(); }, { passive: false }); // TV: 리모컨으로 움직이다 화면이 조금 굴러도 메뉴는 그대로 // 메뉴 안(알림 목록 등)을 굴리는 건 닫지 않음
 // PC: 마우스를 메뉴(와 연 버튼)에서 멀리 옮기면 잠시 뒤 저절로 닫힘 (다른 곳을 클릭하지 않아도 되게)
 // 메뉴 둘레에 여유를 두고, 잠깐 벗어났다 돌아오면 그대로
 {
@@ -1433,20 +1439,21 @@ const XPin = {
     m.innerHTML = `<div class="mbox xpBox"><h2>${ic('download')}다른 기기에서 로그인 받기</h2>
       <p>PC나 폰의 TubeDeck에서 <b style="color:var(--text)">설정 › 계정 › 다른 기기로 로그인 보내기 › 숫자 보기</b>를 먼저 누르세요.</p>
       <div class="xpPeers"><div class="st">같은 Wi-Fi에서 찾는 중…</div></div>
-      <div class="xpIn" hidden><input class="xpNum" inputmode="numeric" maxlength="6" placeholder="숫자 6자리" autocomplete="off"></div>
+      <div class="xpIn" style="display:none"><input class="xpNum" inputmode="numeric" maxlength="6" placeholder="숫자 6자리" autocomplete="off"></div>
       <div class="xst" style="color:var(--sub);font-size:13px;min-height:18px"></div>
-      <div class="acts"><button class="btn no">닫기</button><button class="btn again">${ic('refresh', 'sm')}다시 찾기</button><button class="btn pri go" hidden>받기</button></div></div>`;
+      <div class="acts"><button class="btn no">닫기</button><button class="btn again">${ic('refresh', 'sm')}다시 찾기</button><button class="btn pri go" style="display:none">받기</button></div></div>`;
     m.classList.add('on');
     const peersEl = m.querySelector('.xpPeers'), inBox = m.querySelector('.xpIn'), num = m.querySelector('.xpNum'), st = m.querySelector('.xst'), go2 = m.querySelector('.go');
     let ip = '';
+    const show = (e, on) => { e.style.display = on ? '' : 'none'; }; // .btn은 숨김 속성(hidden)이 안 먹어서 직접 숨김
     m.querySelector('.no').onclick = () => m.classList.remove('on');
     const pick = (b, p) => {
       ip = p.ip; $$('.xpPeer', peersEl).forEach(x => x.classList.toggle('on', x === b));
-      inBox.hidden = false; go2.hidden = false; st.textContent = '';
+      show(inBox, true); show(go2, true); st.textContent = '';
       setTimeout(() => { num.focus(); if (window.TVNav && TVNav.mark) TVNav.mark(num); }, 50);
     };
     const find = async () => {
-      peersEl.innerHTML = '<div class="st">같은 Wi-Fi에서 찾는 중…</div>'; inBox.hidden = true; go2.hidden = true; ip = '';
+      peersEl.innerHTML = '<div class="st">같은 Wi-Fi에서 찾는 중…</div>'; show(inBox, false); show(go2, false); ip = '';
       let d; try { d = await API.get('/api/xp/find', { timeout: 30000 }); } catch (e) { peersEl.innerHTML = `<div class="st">${esc(e.message)}</div>`; return; }
       if (!m.classList.contains('on')) return;
       if (!d.peers.length) { peersEl.innerHTML = '<div class="st">숫자를 띄워 둔 기기를 찾지 못했어요. 보내는 기기에서 [숫자 보기]를 누른 뒤 [다시 찾기]를 누르세요.</div>'; return; }
@@ -1460,7 +1467,7 @@ const XPin = {
     m.querySelector('.again').onclick = find;
     num.oninput = () => { num.value = num.value.replace(/\D/g, '').slice(0, 6); };
     const recv = async () => {
-      if (!ip) return;
+      if (!ip) { st.textContent = '먼저 보내는 기기를 골라 주세요'; return; }
       if (num.value.length !== 6) { st.textContent = '숫자 6자리를 넣어 주세요'; return; }
       go2.disabled = true; st.textContent = '받는 중…';
       let r; try { r = await API.send('/api/xp/recv', { IP: ip, Pin: num.value }); } catch (e) { r = { error: e.message }; }
@@ -1470,7 +1477,7 @@ const XPin = {
       if (r.accounts && r.accounts.length) parts.push(`YouTube 계정 ${r.accounts.length}개 (${r.accounts.join(', ')})`);
       if (r.tv && r.tv.length) parts.push('방송사 ' + r.tv.join('·'));
       st.innerHTML = parts.length ? `${ic('check', 'sm')} 받았어요: ${esc(parts.join(' · '))}` + (r.skipped ? ` · 계정이 4개라 ${r.skipped}개는 빼고 받았어요` : '') : '받은 로그인 정보가 없어요';
-      go2.hidden = true; inBox.hidden = true;
+      show(go2, false); show(inBox, false);
       try { await refreshState(); } catch (e) { }
       viewCache && viewCache.clear && viewCache.clear();
       if (parseHash().parts[0] === 'settings') setTimeout(() => route(true), 1500);

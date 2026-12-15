@@ -14,3 +14,5 @@ func miniIsDown() bool             { return false }
 func miniMetrics(m MiniMetrics)    {}
 func miniPos() (int, int)          { return 0, 0 }
 func miniMove(x, y int, save bool) {}
+
+func miniAlphaNow() {}

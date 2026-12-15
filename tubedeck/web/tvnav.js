@@ -36,7 +36,11 @@
   document.documentElement.classList.add('tv');
   const st = document.createElement('style');
   st.textContent = `
-    html.tv .tvf{outline:3px solid #fff !important;outline-offset:-3px !important;box-shadow:0 0 0 2px rgba(0,0,0,.6),0 0 18px rgba(255,255,255,.35) !important;transition:none !important}
+    html.tv .tvf{outline:3px solid #39ff14 !important;outline-offset:-3px !important;box-shadow:0 0 0 2px rgba(0,0,0,.65),0 0 16px 2px rgba(57,255,20,.6) !important;transition:none !important}
+    html.tv #ol li{position:relative}
+    html.tv #ol li.tvf .ac,html.tv #ol li.tvf .mo,html.tv #ol li:has(.tvf) .ac,html.tv #ol li:has(.tvf) .mo{display:flex !important;opacity:1 !important;position:absolute;top:50%;width:36px;height:36px;margin-top:-18px;border-radius:50%;background:#2a2f3b;color:#fff;z-index:2}
+    html.tv #ol li.tvf .ac,html.tv #ol li:has(.tvf) .ac{right:10px}
+    html.tv #ol li.tvf .mo,html.tv #ol li:has(.tvf) .mo{right:54px}
     html.tv ::-webkit-scrollbar{width:0;height:0}
     html.tv *{scroll-behavior:auto !important}`;
   (document.head || document.documentElement).appendChild(st);
@@ -117,7 +121,7 @@
 
   // ---- 지금 움직일 범위: 팝업 메뉴 > 전체 화면 영상 > 대화 상자 > 화면 전체 ----
   let trap = null, trapOpener = null;
-  const fsEl = () => document.fullscreenElement || document.querySelector('.fakeFs');
+  const fsEl = () => document.fullscreenElement || document.querySelector('.fakeFs') || (document.body && document.body.classList.contains('rcFill') && document.querySelector('.view .pl:not(.tile), #dock.on')) || null; // rcFill: 폰 리모컨으로 켠 전체 화면
   function modal() {
     const fs = fsEl(); if (fs) return fs;
     const hit = document.elementFromPoint(vw() / 2, vh() / 2);
@@ -151,7 +155,34 @@
     return document.scrollingElement;
   }
   function ensureVisible(el) {
-    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { }
+    if (trap && trap.contains(el)) { // 팝업 메뉴 안: 메뉴만 굴림 (바깥 화면을 굴리면 메뉴가 닫힘)
+      const r = el.getBoundingClientRect(), t = trap.getBoundingClientRect();
+      if (trap.scrollHeight > trap.clientHeight + 2) {
+        if (r.bottom > t.bottom) trap.scrollTop += r.bottom - t.bottom + 4;
+        else if (r.top < t.top) trap.scrollTop -= t.top - r.top + 4;
+      }
+      return;
+    }
+    // scrollIntoView 대신 직접 굴림: 화면 전체(TV 배율)를 밀거나 메뉴 밖을 굴려 메뉴가 닫히는 일이 없게
+    const sx = scroller(el, 'x');
+    if (sx && sx !== document.scrollingElement) {
+      const r = el.getBoundingClientRect(), t = sx.getBoundingClientRect();
+      if (r.left < t.left) sx.scrollLeft -= t.left - r.left + 8; else if (r.right > t.right) sx.scrollLeft += r.right - t.right + 8;
+    }
+    const sy = scroller(el, 'y');
+    // 고른 것만이 아니라 그 줄(설명 글이 있는 설정 줄·목록 한 줄)까지 보이게: 굴림 상자 높이의 40%를 넘지 않는 가장 큰 감싼 상자
+    let ctx = el;
+    if (sy && sy !== document.scrollingElement) {
+      const lim = sy.clientHeight * 0.4;
+      for (let p = el.parentElement; p && p !== sy && sy.contains(p); p = p.parentElement) { if (p.getBoundingClientRect().height <= lim) ctx = p; else break; }
+    }
+    const r0 = ctx.getBoundingClientRect(), r = { top: r0.top - (ctx === el ? 0 : 24), bottom: r0.bottom };
+    if (sy === document.scrollingElement) {
+      if (region(el) === document.body) { if (r.top < 0) scrollBy(0, r.top - 8); else if (r.bottom > vh()) scrollBy(0, r.bottom - vh() + 8); }
+    } else if (sy) {
+      const t = sy.getBoundingClientRect();
+      if (r.top < t.top) sy.scrollTop -= t.top - r.top + 8; else if (r.bottom > t.bottom) sy.scrollTop += r.bottom - t.bottom + 8;
+    }
     // 고정된 위·아래 막대(제목줄·재생 막대)에 가려지면 조금 더 굴리기
     for (let i = 0; i < 2; i++) {
       const r = el.getBoundingClientRect();
@@ -201,6 +232,9 @@
   const inBar = (el) => { for (let p = el; p && p !== document.body; p = p.parentElement) { const s = getComputedStyle(p); if (s.position === 'fixed') { const r = p.getBoundingClientRect(); return r.width * r.height < vw() * vh() * 0.4; } } return false; };
   const alive = (el, sc) => { if (!el || !el.isConnected || !sc.contains(el)) return false; const r = el.getBoundingClientRect(); return visible(el, r) && reachable(el, r); };
 
+  // 구역: 가장 가까운 고정(fixed) 상자 (제목줄·옆 메뉴·본문·아래 재생 막대 등)
+  const region = (el) => { for (let p = el; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return p; return document.body; };
+  const ahead = (q, r, dir) => dir === 'down' ? q.top + q.height / 2 > r.top + r.height / 2 : dir === 'up' ? q.top + q.height / 2 < r.top + r.height / 2 : dir === 'right' ? q.left + q.width / 2 > r.left + r.width / 2 : q.left + q.width / 2 < r.left + r.width / 2;
   const stickyOf = (el) => { for (let p = el, i = 0; p && p !== document.body && i < 6; p = p.parentElement, i++) if (getComputedStyle(p).position === 'sticky') return p; return null; };
   function move(dir, jump) { // jump: 방향키를 누르고 있음 → 굴러가는 목록 밖으로 바로
     const sc = scope();
@@ -214,27 +248,35 @@
     let boxIn = box && box !== document.scrollingElement && box !== document.body ? box : null;
     if (jump) {
       const br = boxIn && boxIn.getBoundingClientRect();
-      if (!br || br.width * br.height > vw() * vh() * 0.7) return false; // 화면 전체가 굴러가는 곳: 하나씩 그대로
-      list = list.filter(c => !boxIn.contains(c.el));
+      if (br && br.width * br.height <= vw() * vh() * 0.7 && list.some(c => !boxIn.contains(c.el) && ahead(c.r, r, dir))) list = list.filter(c => !boxIn.contains(c.el)); // 목록 밖으로
+      else { const rg = region(live); list = list.filter(c => region(c.el) !== rg); } // 다른 구역(위 제목줄·옆 메뉴·본문·아래 막대)으로
       boxIn = null;
     }
     const liveSticky = stickyOf(live);
     let best = null, bs = Infinity;
     for (const c of list) {
-      const el = c.el; if (el === live || el.contains(live) || (live.contains(el) && !inWake)) continue;
+      const el = c.el;
+      const horiz = dir === 'left' || dir === 'right', rowIn = horiz && live.tagName === 'LI'; // 목록 한 줄: ←/→로 줄 안의 버튼(담기·빼기·⋯)으로
+      const rowOut = horiz && el.tagName === 'LI' && el.contains(live); // 줄 안 버튼에서 ←/→로 그 줄로 돌아오기
+      if (el === live || (el.contains(live) && !rowOut) || (live.contains(el) && !inWake && !rowIn)) continue;
       const q = c.r, qx = q.left + q.width / 2, qy = q.top + q.height / 2;
       let major, orth;
-      const inside = inWake && live.contains(el);
+      const inside = (inWake || rowIn) && live.contains(el);
       if (dir === 'right') { if (qx <= cx + 1 || (!inside && q.right <= r.right)) continue; major = Math.max(0, q.left - r.right); orth = Math.max(0, Math.max(q.top, r.top) - Math.min(q.bottom, r.bottom)); }
       else if (dir === 'left') { if (qx >= cx - 1 || (!inside && q.left >= r.left)) continue; major = Math.max(0, r.left - q.right); orth = Math.max(0, Math.max(q.top, r.top) - Math.min(q.bottom, r.bottom)); }
       else if (dir === 'down') { if (qy <= cy + 1 || (!inside && q.bottom <= r.bottom)) continue; major = Math.max(0, q.top - r.bottom); orth = Math.max(0, Math.max(q.left, r.left) - Math.min(q.right, r.right)); }
       else { if (qy >= cy - 1 || (!inside && q.top >= r.top)) continue; major = Math.max(0, r.top - q.bottom); orth = Math.max(0, Math.max(q.left, r.left) - Math.min(q.right, r.right)); }
       const side = (dir === 'left' || dir === 'right') ? Math.abs(qy - cy) : Math.abs(qx - cx);
       // 그 방향으로 완전히 넘어가 있는 것 먼저 (겹쳐 걸친 것은 나중)
-      const beyond = inside || (dir === 'right' ? q.left >= r.right - 2 : dir === 'left' ? q.right <= r.left + 2 : dir === 'down' ? q.top >= r.bottom - 2 : q.bottom <= r.top + 2);
-      let s = major + orth * 3 + side * 0.15 + (beyond ? 0 : 1e5) + (boxIn && !boxIn.contains(el) ? 5e4 : 0);
+      const beyond = inside || rowOut || (dir === 'right' ? q.left >= r.right - 2 : dir === 'left' ? q.right <= r.left + 2 : dir === 'down' ? q.top >= r.bottom - 2 : q.bottom <= r.top + 2);
+      let s = major + orth * 3 + side * 0.15 + (beyond ? 0 : 1e5) + (rowOut ? 300 : 0) + (boxIn && !boxIn.contains(el) ? 5e4 : 0);
       if (ax0 === 'y' && s < 5e4 && stickyOf(el) && stickyOf(el) !== liveSticky) s += 2e4; // 창 아래에 붙어 있는 버튼(닫기 등)은 목록을 다 내려간 뒤에
       if (s < bs) { bs = s; best = c; }
+    }
+    // 굴림 상자(설정·목록) 밖으로 나가기 전에, 그 방향으로 더 굴릴 내용이 있으면 먼저 굴림 (위쪽 설명이 잘린 채 나가지 않게)
+    if (best && boxIn && !boxIn.contains(best.el) && !jump && ax0 === 'y') {
+      const can = dir === 'up' ? boxIn.scrollTop > 2 : boxIn.scrollTop + boxIn.clientHeight < boxIn.scrollHeight - 2;
+      if (can) { boxIn.scrollBy(0, (dir === 'up' ? -1 : 1) * boxIn.clientHeight * 0.4); return true; }
     }
     if (best) { mark(best.el); return true; }
     if (jump) return false;
@@ -249,14 +291,15 @@
     setTimeout(() => {
       const list = candidates(document.body);
       const fresh = list.filter(c => !before.has(keyOf(c)));
-      if (opener.isConnected && fresh.length) {
+      const or = opener.isConnected ? opener.getBoundingClientRect() : null;
+      if (or && or.width > 0 && or.height > 0 && fresh.length) { // 누른 것이 그대로 보일 때만 (화면이 바뀌어 숨은 경우는 팝업이 아님)
         // 새로 생긴 것들을 감싼, 떠 있는 상자(position absolute·fixed) = 팝업
         let ca = fresh[0].el;
         for (const c of fresh) while (ca && !ca.contains(c.el)) ca = ca.parentElement;
         let box = null;
         for (let p = ca; p && p !== document.body; p = p.parentElement) {
           const s = getComputedStyle(p).position;
-          if ((s === 'absolute' || s === 'fixed') && !p.contains(opener)) { box = p; break; }
+          if ((s === 'absolute' || s === 'fixed') && !p.contains(opener)) { const br = p.getBoundingClientRect(); if (br.width * br.height < vw() * vh() * 0.7) box = p; break; } // 화면 대부분을 덮는 건 새 화면
           if (p.contains(opener)) break;
         }
         if (box) { trap = box; trapOpener = opener; const f = first(fresh); if (f) mark(f.el); return; }

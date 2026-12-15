@@ -28,7 +28,10 @@ var hlsJS []byte
 //go:embed web/android.js
 var androidJS []byte
 
-const appVersion = "2.1.15"
+//go:embed web/tvnav.js
+var tvnavJS []byte
+
+const appVersion = "2.1.21"
 
 // 시험용: MM_TESTPORT 로 포트를 바꿀 수 있음 (PC·폰 엔진을 한 컴퓨터에서 함께 돌려 볼 때)
 var appPort = func() int {
@@ -272,6 +275,11 @@ func main() {
 	if len(lmPaths) > 0 {
 		lmQueue(lmPaths, lmPlay)
 	}
+	mux.HandleFunc("/tvnav.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(tvnavJS)
+	})
 	mux.HandleFunc("/android.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")

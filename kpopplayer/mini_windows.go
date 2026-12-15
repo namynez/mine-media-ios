@@ -40,6 +40,8 @@ var (
 	pGetWindowRgn         = user32.NewProc("GetWindowRgn")
 	pGetDpiForSystem      = user32.NewProc("GetDpiForSystem")
 	pPostMessageW         = user32.NewProc("PostMessageW")
+	pGetCursorPos         = user32.NewProc("GetCursorPos")
+	pSetLayeredAttrs      = user32.NewProc("SetLayeredWindowAttributes")
 )
 
 const (
@@ -193,6 +195,9 @@ type miniState struct {
 	rgnGaveUp   bool
 	lastChk     time.Time
 	frameFixes  []time.Time
+	alphaWin    uintptr // 투명도를 마지막으로 적용한 창과 값
+	alpha       byte
+	alphaPrev   time.Time // 이때까지는 마우스가 위에 있어도 설정 값 그대로 (조절하는 중)
 	mainShown   bool      // 메인 창이 한 번이라도 보였는지
 	hiddenSince time.Time // 메인 창이 (최소화가 아니라) 숨겨진 때 = 닫히는 중
 }
@@ -216,6 +221,7 @@ func startMiniWatcher() {
 	go func() {
 		for {
 			ms.tick()
+			ms.alphaTick()
 			time.Sleep(200 * time.Millisecond)
 		}
 	}()
@@ -404,6 +410,48 @@ func (m *miniState) tick() {
 			m.place()
 		}
 	}
+}
+
+// 미니 플레이어 투명하게: 설정 값(%)으로, 마우스를 올리면 불투명. 한 번도 100% 아래로 안 바꿨으면 손대지 않음
+func miniAlphaNow() {
+	ms.mu.Lock()
+	ms.alphaPrev = time.Now().Add(2500 * time.Millisecond)
+	ms.mu.Unlock()
+	ms.alphaTick()
+}
+
+func (m *miniState) alphaTick() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.visible {
+		return
+	}
+	w := m.target()
+	if w == 0 || !isWindow(w) {
+		return
+	}
+	pct := getSettings().MiniAlpha
+	if pct <= 0 || pct > 100 {
+		pct = 100
+	}
+	var pt struct{ X, Y int32 }
+	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	if r := getRect(w); time.Now().After(m.alphaPrev) && pt.X >= r.L && pt.X < r.R && pt.Y >= r.T && pt.Y < r.B {
+		pct = 100
+	}
+	a := byte(pct * 255 / 100)
+	if w == m.alphaWin && a == m.alpha {
+		return
+	}
+	ex, _, _ := pGetWindowLongPtrW.Call(w, idx(-20))
+	if ex&0x00080000 == 0 { // WS_EX_LAYERED
+		if a == 255 {
+			return
+		}
+		pSetWindowLongPtrW.Call(w, idx(-20), ex|0x00080000)
+	}
+	pSetLayeredAttrs.Call(w, 0, uintptr(a), 2) // LWA_ALPHA
+	m.alphaWin, m.alpha = w, a
 }
 
 func getRect(h uintptr) rect {

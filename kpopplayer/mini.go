@@ -16,10 +16,11 @@ var miniHTML []byte
 // ---------------- 설정 ----------------
 
 type Settings struct {
-	MiniAuto bool `json:"miniAuto"` // 최소화하면 미니 플레이어 자동 표시
-	MiniSet  bool `json:"miniSet"`  // 미니 플레이어 위치를 사용자가 옮겼는지
-	MiniX    int  `json:"miniX"`
-	MiniY    int  `json:"miniY"`
+	MiniAuto  bool `json:"miniAuto"` // 최소화하면 미니 플레이어 자동 표시
+	MiniSet   bool `json:"miniSet"`  // 미니 플레이어 위치를 사용자가 옮겼는지
+	MiniX     int  `json:"miniX"`
+	MiniY     int  `json:"miniY"`
+	MiniAlpha int  `json:"miniAlpha,omitempty"` // 미니 플레이어 불투명도 % (0 = 100). 마우스를 올리면 100
 
 	CacheDir   string `json:"cacheDir,omitempty"`   // 임시 저장 폴더 (비면 기본)
 	KeepDir    string `json:"keepDir,omitempty"`    // 내 리스트 보관 폴더 (비면 기본)
@@ -94,6 +95,21 @@ func registerMiniHandlers(mux *http.ServeMux) {
 			}
 		}
 		writeJSON(w, getSettings())
+	})
+	// 미니 플레이어 투명도 (100·85·70·55)
+	post("/api/mini/alpha", func(w http.ResponseWriter, r *http.Request) {
+		v, _ := strconv.Atoi(r.URL.Query().Get("v"))
+		if v < 30 || v > 100 {
+			v = 100
+		}
+		settingsMu.Lock()
+		settings.MiniAlpha = v
+		settingsMu.Unlock()
+		if r.URL.Query().Get("save") != "0" {
+			saveSettings()
+		}
+		miniAlphaNow() // 조절하는 동안은 마우스가 위에 있어도 바로 보이게
+		writeJSON(w, map[string]int{"alpha": v})
 	})
 	post("/api/mini/open", func(w http.ResponseWriter, r *http.Request) { miniOpen(); w.WriteHeader(204) })
 	post("/api/mini/restore", func(w http.ResponseWriter, r *http.Request) { miniRestore(); w.WriteHeader(204) })
