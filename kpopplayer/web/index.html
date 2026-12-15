@@ -2562,6 +2562,7 @@ function showStation(st){
   lyrToken++; lyr = null; lyrMsg('라디오를 듣는 중이에요. 방송에는 가사가 나오지 않아요.');
   resetProgress(); $('tcur').textContent = '● LIVE'; $('tdur').textContent = '';
   if (typeof NG !== 'undefined') NG.info(st.name, '인터넷 라디오 · ' + st.freq, '');
+  if (typeof liveCard === 'function') liveCard();
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({title: st.name, artist: '인터넷 라디오 · ' + st.freq, album: st.desc});
   setTimeout(() => publish(true), 0);
 }
@@ -3626,8 +3627,16 @@ function liveCard(){
   if (!window.MMNative || !MMNative.live) return;
   clearTimeout(liveCard.t);
   liveCard.t = setTimeout(() => {
+    if (radioOn){ // 라디오: 방송사 색 카드 (앨범 그림이 없으므로 앱이 그려 넣음)
+      const st = radioOn, a = document.querySelector('#art .stArt');
+      let col = '';
+      if (a){ const cs = getComputedStyle(a), m = (cs.backgroundImage + ' ' + cs.backgroundColor).match(/rgba?\([^)]*\)/); if (m) col = m[0]; }
+      const hex = c => { const x = liveCard.cx || (liveCard.cx = document.createElement('canvas').getContext('2d')); x.fillStyle = '#3a5bd9'; x.fillStyle = c || '#3a5bd9'; return x.fillStyle; };
+      MMNative.live({ radio: true, name: st.name || '', freq: st.freq || '', desc: st.desc || '', group: st.group || '', c1: hex(col), playing: !A[ai].paused });
+      return;
+    }
     const s = songs[cur];
-    if (!s || radioOn){ MMNative.live({ off: true }); return; }
+    if (!s){ MMNative.live({ off: true }); return; }
     const ni = computeNext();
     // 이전 곡: 순서대로 들을 때는 목록의 바로 앞 곡, 섞어 들을 때는 마지막으로 들은 곡 (다음 곡과 같으면 빼고)
     let pi = shuffle ? -1 : cur - 1;

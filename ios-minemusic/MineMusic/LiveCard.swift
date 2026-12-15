@@ -57,11 +57,20 @@ final class LiveCard {
 
     // 잠금 화면에 넘길 그림. 들은 부분이 한 칸 늘 때만, 그것도 10초에 한 번까지만 다시 그림 (깜빡임 줄이기)
     func artwork(progress p: Double) -> MPMediaItemArtwork? {
-        guard let base else { return nil }
+        if info["radio"] as? Bool == true { // 라디오: 방송사 카드
+            let key = "\(ver)-radio"
+            if key == cachedKey, let a = cachedArt { return a }
+            let img = radioCard()
+            cachedArt = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+            cachedKey = key; lastRender = Date()
+            return cachedArt
+        }
+        if base == nil && info.isEmpty { return nil }
         let bars = info.isEmpty ? -1 : Int(max(0, min(1, p)) * 40)
         let key = "\(ver)-\(bars)"
         if key == cachedKey, let a = cachedArt { return a }
         if cachedKey.hasPrefix("\(ver)-"), Date().timeIntervalSince(lastRender) < 10, let a = cachedArt { return a }
+        let base = self.base ?? noteArt() // 앨범 그림이 없는 곡: 색 바탕 + 음표
         let img = info.isEmpty ? base : compose(base, p)
         cachedArt = MPMediaItemArtwork(boundsSize: img.size) { sz in sz.width < 220 ? base : img }
         cachedKey = key; lastRender = Date()
@@ -74,6 +83,65 @@ final class LiveCard {
         var v: UInt64 = UInt64(def)
         if h.count == 6 { Scanner(string: h).scanHexInt64(&v) }
         return UIColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
+
+    private func darker(_ c: UIColor, _ f: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        c.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return UIColor(red: r * f, green: g * f, blue: b * f, alpha: 1)
+    }
+
+    private func noteArt() -> UIImage {
+        let S: CGFloat = 600, c1 = color(info["c1"] as? String, 0x6F8BFF), c2 = color(info["c2"] as? String, 0xB58CFF)
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: S, height: S), format: fmt).image { ctx in
+            if let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [darker(c1, 0.75).cgColor, darker(c2, 0.45).cgColor] as CFArray, locations: [0, 1]) {
+                ctx.cgContext.drawLinearGradient(gr, start: .zero, end: CGPoint(x: S, y: S), options: [])
+            }
+            let ps = NSMutableParagraphStyle(); ps.alignment = .center
+            ("♪" as NSString).draw(in: CGRect(x: 0, y: S / 2 - 130, width: S, height: 260), withAttributes: [.font: UIFont.systemFont(ofSize: 220, weight: .light), .foregroundColor: UIColor(white: 1, alpha: 0.85), .paragraphStyle: ps])
+        }
+    }
+
+    // 라디오 카드: 방송사 색 바탕 + 전파 무늬 + 방송 이름·주파수 + ON AIR
+    private func radioCard() -> UIImage {
+        let S: CGFloat = 800, c = color(info["c1"] as? String, 0x3A5BD9)
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: S, height: S), format: fmt).image { ctx in
+            let g = ctx.cgContext
+            if let gr = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [c.cgColor, darker(c, 0.32).cgColor] as CFArray, locations: [0, 1]) {
+                g.drawLinearGradient(gr, start: CGPoint(x: 0, y: 0), end: CGPoint(x: S * 0.6, y: S), options: [])
+            }
+            // 전파 무늬
+            for k in 1...6 {
+                let r = CGFloat(k) * 95
+                UIColor(white: 1, alpha: 0.11 - CGFloat(k) * 0.012).setStroke()
+                let p = UIBezierPath(arcCenter: CGPoint(x: S * 0.82, y: S * 0.2), radius: r, startAngle: 0, endAngle: .pi * 2, clockwise: true)
+                p.lineWidth = 3; p.stroke()
+            }
+            let shadow = NSShadow(); shadow.shadowColor = UIColor(white: 0, alpha: 0.35); shadow.shadowBlurRadius = 6; shadow.shadowOffset = CGSize(width: 0, height: 2)
+            func line(_ s: String, _ y: CGFloat, _ size: CGFloat, _ w: UIFont.Weight, _ a: CGFloat, maxH: CGFloat) {
+                let ps = NSMutableParagraphStyle(); ps.alignment = .center; ps.lineBreakMode = .byTruncatingTail
+                var fs = size
+                var att: [NSAttributedString.Key: Any] = [:]
+                repeat { // 넘치면 글자를 줄임
+                    att = [.font: UIFont.systemFont(ofSize: fs, weight: w), .foregroundColor: UIColor(white: 1, alpha: a), .paragraphStyle: ps, .shadow: shadow]
+                    if (s as NSString).size(withAttributes: att).width <= S - 120 { break }
+                    fs -= 4
+                } while fs > size * 0.5
+                (s as NSString).draw(with: CGRect(x: 60, y: y, width: S - 120, height: maxH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: att, context: nil)
+            }
+            // ON AIR
+            let pill = CGRect(x: 60, y: 70, width: 210, height: 64)
+            UIColor(red: 1, green: 0.25, blue: 0.3, alpha: 0.9).setFill(); UIBezierPath(roundedRect: pill, cornerRadius: 32).fill()
+            UIColor.white.setFill(); UIBezierPath(ovalIn: CGRect(x: pill.minX + 24, y: pill.midY - 9, width: 18, height: 18)).fill()
+            ("ON AIR" as NSString).draw(at: CGPoint(x: pill.minX + 56, y: pill.minY + 14), withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .heavy), .foregroundColor: UIColor.white])
+            line(info["name"] as? String ?? "라디오", 300, 104, .heavy, 1, maxH: 140)
+            let sub = [info["freq"] as? String ?? "", info["group"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            line(sub, 450, 44, .semibold, 0.85, maxH: 60)
+            line(info["desc"] as? String ?? "", 530, 34, .regular, 0.7, maxH: 50)
+            line("인터넷 라디오 · MineMusic", S - 110, 28, .medium, 0.55, maxH: 40)
+        }
     }
 
     // 앨범 그림 가장자리의 흰색·검은색 띠(여백)를 잘라 냄
