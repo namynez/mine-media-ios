@@ -23,7 +23,7 @@ import (
 var webFS embed.FS
 
 // 버전 (안드로이드 앱의 엔진은 빌드할 때 앱 버전으로 바꿔 넣음: -ldflags "-X main.appVersion=...")
-var appVersion = "2.1.26"
+var appVersion = "2.1.27"
 
 const (
 	appPort = 37861
@@ -266,7 +266,7 @@ func main() {
 	})
 	mux.HandleFunc("/api/log", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost { // 화면에서 남기는 짧은 기록 (미디어 버튼 등)
-			b, _ := io.ReadAll(io.LimitReader(r.Body, 300))
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 2000))
 			logf("화면: %s", strings.TrimSpace(string(b)))
 			w.WriteHeader(204)
 			return

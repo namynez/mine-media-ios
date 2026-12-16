@@ -1734,6 +1734,9 @@ html.android .pl.tile.needplay .bigplay{display:grid!important}
 /* 전체 화면 기능이 없는 웹뷰: 멀티뷰를 화면에 꽉 채움 */
 .fakeFs{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:9000!important;background:#000!important;margin:0!important;border-radius:0!important}
 body.fakeFsOn{overflow:hidden}
+/* 안드로이드 재생기: 앱 화면이 투명해서 전체 화면 뒤의 화면이 영상 위로 비쳐 보임 → 전체 화면 밖은 숨김 */
+html.tvn body.fakeFsOn #main{visibility:hidden}
+html.tvn body.fakeFsOn .fakeFs{visibility:visible}
 .fakeFsX{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));z-index:9001;width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;border:1px solid rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center}
 /* 아이폰 앱 전체보기 중: 위쪽 제목 줄·옆·아래 막대 숨김 */
 body.fakeFsOn #top,body.fakeFsOn #side,body.fakeFsOn #dock,body.fakeFsOn #bnav,body.fakeFsOn #miniBar{display:none!important}

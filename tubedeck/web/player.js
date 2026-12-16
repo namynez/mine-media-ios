@@ -120,6 +120,7 @@ class Player {
     if (this.mode === 'main') this.$('.b-cc').style.display = (info.captions || []).length ? '' : 'none';
     await this.startEngine(opt.start || 0, opt.quality);
     if (seq !== this.loadSeq) return;
+    this.updVol();
     // 실시간 TV: 방송사에 로그인하지 않으면 방송사 사이트처럼 미리보기만
     if (info.preview && info.previewSec) {
       const who = { kbs: 'KBS', mbc: 'MBC', sbs: 'SBS' }[info.login] || '방송사';
@@ -515,6 +516,7 @@ class Player {
       v.querySelectorAll('track').forEach(t => t.remove());
       v.removeAttribute('src'); try { v.load(); } catch (e) { }
       if (soft) v.muted = wasMuted;
+      this.updVol(); // 안드로이드 재생기를 거치면 음소거 아이콘이 그대로 남는 일이 있어 다시 맞춤
     };
     const soft = !v.paused && !v.muted, wasMuted = v.muted;
     let tdT = 0;

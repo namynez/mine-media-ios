@@ -33,7 +33,8 @@
     videoWidth: { get: () => st.w },
     videoHeight: { get: () => st.h },
     buffered: { get: ranges },
-    seekable: { get: () => ({ length: st.d > 0 ? 1 : 0, start: () => 0, end: () => st.d }) },
+    // 실시간: 재생기가 알려 준 방송 창 길이(dl)까지가 되감을 수 있는 범위 (끝 = 실시간). Infinity를 주면 '−Infinity초'로 보였음
+    seekable: { get: () => (st.d === Infinity ? { length: 1, start: () => 0, end: () => (st.dl > 0 ? st.dl : Math.max(st.t, st.buf)) } : { length: st.d > 0 ? 1 : 0, start: () => 0, end: () => st.d }) },
     error: { get: () => null },
     volume: { get: () => st.vol, set: (x) => { st.vol = Math.max(0, Math.min(1, +x)); A.nvVolume(outVol()); fire('volumechange'); } },
     muted: { get: () => st.muted, set: (x) => { st.muted = !!x; A.nvVolume(outVol()); fire('volumechange'); } },
@@ -53,7 +54,13 @@
       html.tvn .pl.tvn{background:transparent !important}
       html.tvn .pl.tvn video{opacity:0 !important}
       .pl .tvnCap{position:absolute;left:50%;bottom:12%;transform:translateX(-50%);max-width:86%;padding:4px 12px;border-radius:6px;background:rgba(8,8,8,.75);color:#fff;font-size:clamp(14px,3.2cqh,30px);line-height:1.4;text-align:center;white-space:pre-line;pointer-events:none;z-index:3}
-      .pl.ui .tvnCap{bottom:20%}`;
+      .pl.ui .tvnCap{bottom:20%}
+      /* 폰 세로: 재생 칸을 화면 위에 고정하고, 굴러가는 영역(#main)을 그 아래에서 시작 → 내용이 영상 밑으로 들어가지 않음
+         (영상 자리가 투명해서 밑으로 들어간 내용이 비쳐 보였음. 굴리는 중에도 어긋나지 않게 화면 틀로 막음) */
+      @media (orientation: portrait) {
+        html.android.tvn:not(.tv) body.watching:not(.fakeFsOn) .wPlayerSlot{position:fixed !important;top:var(--top) !important;left:0 !important;right:0 !important;width:100vw !important;height:56.25vw !important;max-height:none !important;aspect-ratio:auto !important;z-index:25}
+        html.android.tvn:not(.tv) body.watching:not(.fakeFsOn) #main{top:calc(var(--top) + 56.25vw) !important}
+      }`;
     document.head.appendChild(s);
   }
   function clearChain() { chain.forEach(([el, bg]) => { el.style.background = bg; }); chain = []; }
@@ -69,6 +76,7 @@
     raf = requestAnimationFrame(track);
     if (!v) return;
     const pl = v.closest('.pl') || v;
+    clipUnder(pl);
     if (pl.parentElement !== lastParent) { lastParent = pl.parentElement; makeChain(pl); }
     const r = pl.getBoundingClientRect();
     const cs = getComputedStyle(pl);
@@ -78,6 +86,43 @@
     lastRect = k;
     if (hole) { hole.style.display = vis ? '' : 'none'; if (vis) Object.assign(hole.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', borderRadius: cs.borderRadius }); }
     A.nvRect(JSON.stringify(vis ? { x: r.left, y: r.top, w: r.width, h: r.height, vw: innerWidth, vis: true } : { vis: false }));
+    if (vis) setTimeout(() => diag(r), 300);
+  }
+  // 영상 칸이 화면 위에 붙어 있는 동안(폰의 붙는 재생 칸) 아래 내용이 그 밑으로 굴러 들어가면,
+  // 영상 칸이 투명해서 그 내용이 영상 위에 겹쳐 보임 → 영상 칸과 겹치는 만큼 내용 윗부분을 잘라 냄
+  let clipped = [];
+  function clipUnder(pl) {
+    const slot = pl.closest('.wPlayerSlot');
+    const par = slot && slot.parentElement;
+    const want = [];
+    if (slot && par && !document.querySelector('.fakeFs') && getComputedStyle(slot).position === 'sticky') {
+      const pb = slot.getBoundingClientRect().bottom;
+      for (const el of par.children) {
+        if (el === slot) continue;
+        const r = el.getBoundingClientRect();
+        const cut = pb - r.top;
+        if (cut > 0 && r.bottom > 0) { want.push(el); const v2 = 'inset(' + Math.min(cut, r.height) + 'px 0 0 0)'; if (el.style.clipPath !== v2) el.style.clipPath = v2; }
+      }
+    }
+    for (const el of clipped) if (!want.includes(el)) el.style.clipPath = '';
+    clipped = want;
+  }
+  // 진단: 영상 칸 가운데에 겹친 요소 중 투명하지 않은 것 (이게 있으면 뒤의 안드로이드 재생기가 가려짐) → 엔진 기록
+  let diagN = 0;
+  function diag(r) {
+    if (diagN > 12 || !v) return; diagN++;
+    try {
+      const opaque = (el) => { const cs = getComputedStyle(el); const bg = cs.backgroundColor; const m = /rgba?\(([^)]*)\)/.exec(bg); const a = m ? (m[1].split(',')[3] === undefined ? 1 : +m[1].split(',')[3]) : 0; return (a > 0.02 || (cs.backgroundImage && cs.backgroundImage !== 'none')) ? (bg + (cs.backgroundImage !== 'none' ? ' img' : '') + (cs.opacity !== '1' ? ' op' + cs.opacity : '')) : ''; };
+      const name = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '');
+      const pts = [[r.left + r.width / 2, r.top + r.height / 2], [r.left + r.width * 0.2, r.top + r.height * 0.3]];
+      const out = [];
+      for (const [x, y] of pts) {
+        const cov = document.elementsFromPoint(x, y).map(el => { const o = opaque(el); return o ? name(el) + '=' + o : ''; }).filter(Boolean);
+        out.push(Math.round(x) + ',' + Math.round(y) + ': ' + (cov.join(' | ') || '(모두 투명)'));
+      }
+      const msg = 'nv-web rect=' + [r.left, r.top, r.width, r.height].map(Math.round).join(',') + ' vw=' + innerWidth + ' dpr=' + devicePixelRatio + ' html.tvn=' + document.documentElement.classList.contains('tvn') + ' fs=' + !!document.querySelector('.fakeFs') + ' st=' + JSON.stringify({ state: st.state, w: st.w, h: st.h, playing: st.playing, err: TVNV.lastErr || '' }) + ' || ' + out.join(' || ');
+      navigator.sendBeacon('/api/log', msg.slice(0, 1800));
+    } catch (e) { try { navigator.sendBeacon('/api/log', 'nv-web diag fail ' + e); } catch (x) { } }
   }
 
   // ---- 자막: 영상 요소에 붙은 <track>(WebVTT)을 읽어 영상 칸 위에 직접 그림 (안드로이드 재생기 영상에는 웹 자막이 안 그려져서) ----
@@ -112,6 +157,7 @@
   }
   TVNV.attach = (video) => {
     if (v === video) return;
+    diagN = 0;
     if (v) TVNV.detach();
     clearTimeout(stopT);
     v = video; css();
@@ -124,12 +170,14 @@
     hole = document.createElement('div'); hole.id = 'tvnHole'; document.body.appendChild(hole);
     capSrc = ''; cues = []; mo = new MutationObserver(capScan); mo.observe(video, { childList: true }); capScan();
     cancelAnimationFrame(raf); track();
+    fire('volumechange'); // 소리 아이콘을 지금 상태로
   };
   let stopT = null;
   TVNV.detach = () => {
     if (!v) return;
     const video = v; v = null;
     cancelAnimationFrame(raf);
+    for (const el of clipped) el.style.clipPath = ''; clipped = [];
     // 다음 영상으로 바로 넘어가면 재생기 화면을 그대로 씀 (깜빡임 없이), 아니면 잠시 뒤 닫음
     clearTimeout(stopT); stopT = setTimeout(() => { if (!v) try { A.nvStop(); } catch (e) { } }, 400);
     try { A.nvRect(JSON.stringify({ vis: false })); } catch (e) { }
@@ -163,6 +211,7 @@
     st.t = s.t; st.buf = s.buf || 0; st.state = s.state;
     if (s.pk !== undefined) TVNV.pk = Math.max(TVNV.pk || 0, s.pk); // 소리 크기 (소리 없음 감지)
     st.d = s.d === -2 ? Infinity : s.d > 0 ? s.d : NaN;
+    st.dl = s.dl || 0;
     if (s.w && s.h && (s.w !== st.w || s.h !== st.h)) { st.w = s.w; st.h = s.h; if (metaSent) fire('resize'); }
     if (!metaSent && (s.state >= 3 || st.d > 0)) { metaSent = true; fire('loadedmetadata'); fire('durationchange'); fire('loadeddata'); fire('canplay'); }
     else if (was.d !== st.d && !(isNaN(was.d) && isNaN(st.d))) fire('durationchange');
