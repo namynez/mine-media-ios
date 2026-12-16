@@ -400,6 +400,10 @@ func syncRemote(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true})
 	case sub == "music":
 		writeJSON(w, syncMusicList())
+	case sub == "yt": // 리스트 곡의 받아 둔 유튜브 소리 파일 목록 (함께 받기를 고르면)
+		writeJSON(w, syncYTList())
+	case strings.HasPrefix(sub, "y/"):
+		syncServeYT(w, r, strings.TrimPrefix(sub, "y/"))
 	case strings.HasPrefix(sub, "f/"):
 		id := strings.TrimPrefix(sub, "f/")
 		var p string
@@ -465,6 +469,8 @@ type syncSession struct {
 	base  string // http://PC:37852/s/<코드>/
 	info  map[string]any
 	music []syncMusicItem
+	yt    []syncYTItem // 상대가 받아 둔 리스트 곡 소리 파일
+	ytOld bool         // 상대가 옛 버전이라 곡 파일을 못 줌
 }
 
 var syncPh = struct {
@@ -826,6 +832,17 @@ func registerSyncPhone(mux *http.ServeMux) {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return
 		}
+		if err := syncGet(ctx, s, "yt", &s.yt); err != nil {
+			s.ytOld, s.yt = true, nil
+		}
+		var ytNew int
+		var ytNewBytes int64
+		for _, it := range s.yt {
+			if syncYTWant(it) {
+				ytNew++
+				ytNewBytes += it.Size
+			}
+		}
 		var newN int
 		var newBytes int64
 		have := syncHaveFn()
@@ -844,7 +861,8 @@ func registerSyncPhone(mux *http.ServeMux) {
 		syncPh.s = s
 		syncPh.phase, syncPh.err, syncPh.msg, syncPh.result = "", "", "", nil
 		syncPh.Unlock()
-		writeJSON(w, map[string]any{"pc": s.info, "phone": listsSummary(syncReadLists()), "self": map[string]any{"name": devName(), "kind": devKind()}, "musicNew": newN, "musicNewBytes": newBytes, "musicAll": len(s.music), "dir": syncRecvDir()})
+		writeJSON(w, map[string]any{"pc": s.info, "phone": listsSummary(syncReadLists()), "self": map[string]any{"name": devName(), "kind": devKind()}, "musicNew": newN, "musicNewBytes": newBytes, "musicAll": len(s.music), "dir": syncRecvDir(),
+			"ytAll": len(s.yt), "ytNew": ytNew, "ytNewBytes": ytNewBytes, "ytOld": s.ytOld})
 	})
 	// 실행: {Mode: pc|phone|merge|"" (리스트는 그대로), Music: true}
 	mux.HandleFunc("/api/sync/run", func(w http.ResponseWriter, r *http.Request) {
@@ -855,6 +873,7 @@ func registerSyncPhone(mux *http.ServeMux) {
 		var b struct {
 			Mode  string
 			Music bool
+			YT    bool // 리스트 곡의 소리 파일도 함께 받기
 		}
 		json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&b)
 		syncPh.Lock()
@@ -868,7 +887,7 @@ func registerSyncPhone(mux *http.ServeMux) {
 		syncPh.running, syncPh.cancel = true, cancel
 		syncPh.phase, syncPh.err, syncPh.msg, syncPh.done, syncPh.total, syncPh.bytes, syncPh.allBytes, syncPh.cur = "lists", "", "", 0, 0, 0, 0, ""
 		syncPh.Unlock()
-		go syncRun(ctx, s, b.Mode, b.Music)
+		go syncRun(ctx, s, b.Mode, b.Music, b.YT)
 		writeJSON(w, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("/api/sync/scan", func(w http.ResponseWriter, r *http.Request) {
@@ -896,7 +915,7 @@ func registerSyncPhone(mux *http.ServeMux) {
 	})
 }
 
-func syncRun(ctx context.Context, s *syncSession, mode string, music bool) {
+func syncRun(ctx context.Context, s *syncSession, mode string, music, yt bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			logf("동기화 오류: %v\n%s", r, debug.Stack())
@@ -915,6 +934,24 @@ func syncRun(ctx context.Context, s *syncSession, mode string, music bool) {
 		}
 		syncPh.Unlock()
 		logf("동기화 실패: %v", err)
+	}
+	// 0) 리스트 곡의 소리 파일 (리스트를 쓰기 전에 받아 두어야 이 기기가 같은 곡을 따로 다시 받지 않음)
+	if yt && len(s.yt) > 0 {
+		var keys map[string]bool // 리스트를 상대 쪽(또는 합친 것)으로 맞추면 상대 리스트 곡 모두, 아니면 이 기기 리스트에 있는 곡만
+		if mode != "pc" && mode != "merge" {
+			keys = map[string]bool{}
+			for _, x := range allListSongs() {
+				keys[songKey(x)] = true
+			}
+		}
+		syncRunYT(ctx, s, s.yt, keys, res)
+		if ctx.Err() != nil {
+			fail(ctx.Err())
+			return
+		}
+		syncPh.Lock()
+		syncPh.phase, syncPh.cur = "lists", ""
+		syncPh.Unlock()
 	}
 	// 1) 리스트
 	if mode == "pc" || mode == "phone" || mode == "merge" {
@@ -1204,7 +1241,7 @@ func clientImporter() func(Song) Song {
 	pi := pcImporter()
 	dir := syncRecvDir()
 	return func(s Song) Song {
-		s = pi(s) // 이 기기 '내 음악'에 같은 파일이 있으면 그것
+		s = pi(s)                                      // 이 기기 '내 음악'에 같은 파일이 있으면 그것
 		if strings.HasPrefix(s.Local, syncRelPrefix) { // 없으면 받아 둘 자리 (리스트에 담긴 파일은 함께 받음)
 			s.Local = filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(s.Local, syncRelPrefix)))
 			s.Tx = !onAndroid && lmConvert[strings.ToLower(filepath.Ext(s.Local))] // 폰은 엔진이 코덱을 보고 알아서

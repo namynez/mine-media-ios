@@ -2710,8 +2710,6 @@ const Settings = {
           <div class="seg" id="sStart">${[['play', '1위부터 바로 재생'], ['paused', '멈춘 채로 시작'], ['resume', '마지막 곡·방송 이어 듣기']].map(([k, n]) => `<button data-k="${k}" class="${sm === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
         <div class="setRow"><div class="sl2"><b>곡 사이 자연스럽게 넘기기</b><span>앞 곡이 끝나기 전에 다음 곡을 겹쳐 시작합니다(크로스페이드).</span></div>
           <select id="sXf">${[[0, '끄기'], [2, '2초'], [4, '4초'], [6, '6초'], [8, '8초']].map(([v, n]) => `<option value="${v}"${xfSec == v ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
-        <div class="setRow"><div class="sl2"><b>음원 형식</b><span>유튜브에서 곡을 받을 때 쓰는 형식이에요. <b style="display:inline;font-size:inherit">Opus</b>(기본, 약 160kbps)는 같은 크기에서 음질이 더 좋고, <b style="display:inline;font-size:inherit">AAC</b>(약 128kbps)는 다른 기기·프로그램에서 열기 쉬워요.${window.MMiOS ? ' 아이폰은 Opus를 아이폰이 여는 형식(CAF)으로 옮겨 담아요(음질 그대로). 열지 못하는 곡은 자동으로 AAC로 받아요.' : ''} 바꾸면 새로 받는 곡부터 적용되고, 이미 받은 곡은 곡 ⋯ 메뉴의 ‘곡 다시 받기’로 바꿀 수 있어요.</span></div>
-          <select id="sFmt">${[['opus', 'Opus (기본)'], ['aac', 'AAC']].map(([v, n]) => `<option value="${v}"${(srv.audioFmt || 'opus') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
         <div class="setRow"><div class="sl2"><b>목록이 끝나면 비슷한 곡 이어 듣기</b><span>내 리스트·검색 곡 등을 다 들으면 비슷한 곡으로 계속 재생합니다. (차트는 처음부터 반복)</span></div>
           <label class="sw"><input type="checkbox" id="sRadio"${radioAuto ? ' checked' : ''}><span></span></label></div>
         <div class="setRow"><div class="sl2"><b>자주 듣는 가수 새 앨범 알림</b><span>자주 듣거나 리스트에 담은 가수의 새 앨범이 나오면 알려 줍니다.</span></div>
@@ -2735,7 +2733,6 @@ const Settings = {
     m.querySelector('.no').onclick = close; m.querySelector('.stX').onclick = close;
     m.querySelectorAll('#sStart button').forEach(b => b.onclick = () => { store.set('startMode', b.dataset.k); m.querySelectorAll('#sStart button').forEach(x => x.classList.toggle('on', x === b)); });
     m.querySelector('#sXf').onchange = e => { xfSec = +e.target.value; store.set('xfade', xfSec); };
-    m.querySelector('#sFmt').onchange = async e => { try { await jpost('/api/settings', {audioFmt: e.target.value}); toast(e.target.value === 'aac' ? '이제부터 받는 곡은 AAC로 받아요' : '이제부터 받는 곡은 Opus로 받아요'); } catch(err){ toast(err.message); } };
     m.querySelector('#sRadio').onchange = e => { radioAuto = e.target.checked; store.set('radioAuto2', radioAuto); };
     m.querySelector('#sNr').onchange = e => { store.set('nrOn', e.target.checked); if (!e.target.checked) $('newBadge').textContent = ''; };
     const wmT = m.querySelector('#sWm');
@@ -2901,16 +2898,22 @@ const SyncClient = {
       </div>
       <div class="tt" style="font-weight:700;margin-top:6px">${otherT}의 ‘내 음악’ 파일</div>
       <div class="opt"><label><input type="checkbox" id="syMusic"${d.musicNew ? ' checked' : ''}${d.musicAll ? '' : ' disabled'}><span><b>${otherT}의 음악 파일을 ${meT}(으)로 받기</b><small>${d.musicAll ? (d.musicNew ? `새로 받을 곡 ${d.musicNew}곡 · ${this.fmtMB(d.musicNewBytes)} → ${dir}` : '모두 받아 두었어요') : '상대 기기의 내 음악에 파일이 없어요'}<br>끄더라도 상대 리스트에 담긴 파일 곡은 함께 받아요</small></span></label></div>
-      <p class="ds" style="font-size:12px">바꾸기 전 리스트는 양쪽에 따로 보관해 둬요. 유튜브에서 받은 소리는 옮기지 않고 기기마다 따로 받아요.</p>
+      <div class="tt" style="font-weight:700;margin-top:6px">리스트 곡 (유튜브에서 받은 소리)</div>
+      <div class="opt">
+        <label><input type="radio" name="yt" value="files"${d.ytNew ? ' checked' : ''}${d.ytNew ? '' : ' disabled'}><span><b>파일도 함께 받기</b><small>${d.ytOld ? `${otherT}이(가) 옛 버전이라 곡 파일을 줄 수 없어요. 그 기기를 새 버전으로 바꾸면 돼요.` : d.ytNew ? `${otherT}이(가) 받아 둔 곡 ${d.ytNew}곡 · ${this.fmtMB(d.ytNewBytes)}을(를) 받아 ${meT}에 보관해요. 다시 받지 않아도 되고, PC가 Opus로 받아 둔 곡은 ${window.ANDROID ? '폰에서도 Opus 음질로 들어요 (폰은 유튜브에서 AAC로만 받을 수 있어요)' : 'Opus 음질 그대로예요'}.` : d.ytAll ? '받을 곡이 없어요 (이미 같거나 더 좋은 파일이 있어요)' : `${otherT}에 받아 둔 리스트 곡 파일이 없어요`}</small></span></label>
+        <label><input type="radio" name="yt" value=""${d.ytNew ? '' : ' checked'}><span><b>리스트만 받기</b><small>곡 파일은 ${meT}이(가) 유튜브에서 따로 받아요${window.ANDROID ? ' (폰은 AAC 약 128k)' : ''}</small></span></label>
+      </div>
+      <p class="ds" style="font-size:12px">바꾸기 전 리스트는 양쪽에 따로 보관해 둬요.</p>
       <div class="stActs"><button class="bt no">취소</button><button class="bt pri go">동기화 시작</button></div></div>`;
     m.querySelector('.stX').onclick = m.querySelector('.no').onclick = () => m.classList.remove('on');
     m.querySelector('.go').onclick = async () => {
       const mode = (m.querySelector('input[name=mode]:checked') || {}).value || '';
       const music = !!(m.querySelector('#syMusic') || {}).checked;
-      if (!mode && !music){ toast('할 일을 골라 주세요'); return; }
+      const yt = ((m.querySelector('input[name=yt]:checked') || {}).value || '') === 'files';
+      if (!mode && !music && !yt){ toast('할 일을 골라 주세요'); return; }
       if (mode === 'pc' && !confirm(`${meT}의 리스트를 ${d.pc.name || '상대 기기'}와(과) 똑같이 바꿀까요?`)) return;
       if (mode === 'phone' && !confirm(`${d.pc.name || '상대 기기'}의 리스트를 ${meT}와(과) 똑같이 바꿀까요?`)) return;
-      try { const r = await jpost('/api/sync/run', {Mode: mode, Music: music}); if (r.error) throw new Error(r.error); } catch(e){ toast(e.message); return; }
+      try { const r = await jpost('/api/sync/run', {Mode: mode, Music: music, YT: yt}); if (r.error) throw new Error(r.error); } catch(e){ toast(e.message); return; }
       this.progress();
     };
   },
@@ -2925,6 +2928,11 @@ const SyncClient = {
       let p; try { p = await jget('/api/sync/progress'); fails = 0; } catch(e){ if (++fails > 20){ clearInterval(this.t); this.finish({phase: 'error', error: '음악 엔진이 응답하지 않아요'}); } return; }
       const msg = $('syMsg'); if (!msg){ clearInterval(this.t); return; }
       if (p.phase === 'lists') msg.textContent = '리스트를 맞추는 중…';
+      if (p.phase === 'yt'){
+        msg.textContent = `리스트 곡 파일 받는 중… ${p.done}/${p.total}곡 · ${this.fmtMB(p.bytes)} / ${this.fmtMB(p.allBytes)}`;
+        $('syBar').style.width = (p.allBytes ? Math.min(100, p.bytes / p.allBytes * 100) : 0) + '%';
+        $('syCur').textContent = p.cur || '';
+      }
       if (p.phase === 'music'){
         msg.textContent = `음악 파일 받는 중… ${p.done}/${p.total}곡 · ${this.fmtMB(p.bytes)} / ${this.fmtMB(p.allBytes)}`;
         $('syBar').style.width = (p.allBytes ? Math.min(100, p.bytes / p.allBytes * 100) : 0) + '%';
@@ -2938,6 +2946,7 @@ const SyncClient = {
     const m = $('stModal'), r = p.result || {}, parts = [];
     if (r.lists) parts.push(`리스트: 내 리스트 ${r.lists.my}곡 · 만든 리스트 ${(r.lists.lists || []).length}개`);
     if (r.music != null) parts.push(`음악 파일 ${r.music}곡 받음` + (r.musicErr ? ` · ${r.musicErr}곡 실패` : ''));
+    if (r.yt != null) parts.push(`리스트 곡 파일 ${r.yt}곡 받음` + (r.ytErr ? ` · ${r.ytErr}곡 실패` : ''));
     m.innerHTML = `<div class="stBox setBox mmSync"><h2>${p.phase === 'done' ? '✅ 동기화를 마쳤어요' : '동기화를 마치지 못했어요'}</h2>
       ${p.error ? `<div class="warn">${ESC(p.error)}</div>` : ''}<p class="ds">${parts.map(ESC).join('<br>') || ''}</p>
       <div class="stActs"><button class="bt pri no">확인</button></div></div>`;

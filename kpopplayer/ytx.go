@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -687,9 +688,15 @@ func ytxDownloadAudio(id, dst string) error {
 	}
 	ytxFailMu.Unlock()
 	try := func() error {
+		if time.Now().UnixMilli() < ytxVRDownTill.Load() { // VR 길이 막혀 있음: 바로 HLS (곡마다 헛걸음하지 않게)
+			return ytxDownloadHLS(id, dst)
+		}
 		err := ytxDownloadVR(id, dst)
 		if err != nil {
 			logf("소리 받기(VR) %s: %v → HLS", id, err)
+			if strings.Contains(err.Error(), "HTTP 403") {
+				ytxVRDownTill.Store(time.Now().Add(6 * time.Hour).UnixMilli())
+			}
 			err = ytxDownloadHLS(id, dst)
 		}
 		return err
@@ -721,9 +728,13 @@ const (
 	vrUA  = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 )
 
-// 안드로이드 VR 클라이언트: 소리 파일 주소를 바로 줌 (서명 풀기 필요 없음)
 // 이 곡은 AAC로 받기 (아이폰에서 Opus(CAF)를 열지 못했거나 옮겨 담지 못한 곡)
 var ytxForceAAC sync.Map
+
+// VR 길이 403으로 막히면 6시간 동안 쓰지 않음
+var ytxVRDownTill atomic.Int64
+
+// 안드로이드 VR 클라이언트: 소리 파일 주소를 바로 줌 (서명 풀기 필요 없음)
 
 func ytxDownloadVR(id, dst string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -763,13 +774,12 @@ func ytxDownloadVR(id, dst string) error {
 		return errors.New("재생할 수 없는 영상: " + st + " " + xstr(j, "playabilityStatus", "reason"))
 	}
 	// 소리 고르기: 원래 언어(기본 소리) · 가장 좋은 음질 먼저
-	// 설정 '음원 형식'이 Opus(기본)면 Opus 약 160k(251) → AAC 128k(140), AAC면 AAC만.
-	// 아이폰은 Opus를 WebM 그대로는 못 틀어서 받은 뒤 CAF로 옮겨 담음 (안 되면 그 곡만 AAC로)
+	// 폰은 AAC(140, 약 128k)만 받음: Opus를 받던 이 길(VR 클라이언트)은 유튜브가 2026-08-17부터 막았고,
+	// Opus는 PC가 받아 둔 파일을 동기화로 옮겨 씀 (syncyt.go). 아래 Opus 처리는 길이 다시 열릴 때를 위해 남겨 둠
 	var best map[string]any
 	bestSc := -1
 	lq := cellLowQ()
-	_, forceAAC := ytxForceAAC.Load(id)
-	opusOK := !lq && !audioPrefAAC() && !forceAAC
+	opusOK := false
 	for _, f := range xarr(j, "streamingData", "adaptiveFormats") {
 		m, _ := f.(map[string]any)
 		mt := xstr(m, "mimeType")

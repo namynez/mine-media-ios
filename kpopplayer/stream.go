@@ -18,9 +18,8 @@ import (
 // → 재생 중 끊김(버퍼링)이 없고, 구간 이동이 항상 되며, 다음 곡을 미리 받아 두면 바로 재생됩니다.
 
 const (
-	audioFormat    = "141/251/ba[acodec=opus]/ba[ext=m4a]/ba" // 최고 음질 먼저: AAC 256(프리미엄 회원에게만 나옴) → Opus 약 160k → AAC 128k
-	audioFormatAAC = "141/140/ba[ext=m4a]/ba"                 // 설정 '음원 형식: AAC': AAC 256(프리미엄) → AAC 128k
-	audioCacheMax  = 600 << 20                                // 임시 저장 최대 600MB (넘으면 오래된 것부터 삭제)
+	audioFormat   = "141/251/ba[acodec=opus]/ba[ext=m4a]/ba" // 최고 음질 먼저: AAC 256(프리미엄 회원에게만 나옴) → Opus 약 160k → AAC 128k
+	audioCacheMax = 600 << 20                                // 임시 저장 최대 600MB (넘으면 오래된 것부터 삭제)
 )
 
 var (
@@ -45,7 +44,7 @@ func findAudioFile(id string) string {
 		dirs = append(dirs, cd)
 	}
 	for _, d := range dirs {
-		for _, ext := range []string{"m4a", "webm", "caf", "opus", "mp4", "mp3", "ogg"} {
+		for _, ext := range []string{"webm", "caf", "opus", "m4a", "mp4", "mp3", "ogg"} { // 같은 곡이 둘 다 있으면 Opus 먼저 (동기화로 받은 것)
 			p := filepath.Join(d, id+"."+ext)
 			if st, err := os.Stat(p); err == nil && st.Size() > 10000 {
 				return p
@@ -112,11 +111,7 @@ func downloadAudio(id string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	fmtSel := audioFormat
-	if audioPrefAAC() {
-		fmtSel = audioFormatAAC
-	}
-	cmd := ytCmd(ctx, "-f", fmtSel, "--no-playlist", "--no-mtime", "--no-progress", "--retries", "5",
+	cmd := ytCmd(ctx, "-f", audioFormat, "--no-playlist", "--no-mtime", "--no-progress", "--retries", "5",
 		"-o", filepath.Join(audioDir(), "%(id)s.%(ext)s"), "--print", "after_move:filepath",
 		"--", "https://www.youtube.com/watch?v="+id)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
