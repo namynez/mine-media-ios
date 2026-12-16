@@ -457,11 +457,11 @@ class Player {
     const d = this.duration(), L = this.lv || {}, seg = this.liveSeg(), base = this.liveBase(seg);
     const kind = seg <= 1.5 ? '아주 짧게' : seg <= 2.5 ? '짧게' : '보통';
     const mode = { auto: '자동', stable: '안정 우선', close: '최대한 가깝게' }[S.liveMode || 'auto'];
-    const st = L.behind ? '되감아 보는 중 (따라잡지 않음)' : L.rate ? `따라잡는 중 ${this.v.playbackRate}배` : S.liveCatch === false ? '자동 따라잡기 꺼짐' : '맞춰 가는 중';
+    const st = L.behind ? '되감아 보는 중' : L.rate ? `따라잡는 중 ${this.v.playbackRate}배` : S.liveCatch === false ? '따라잡기 꺼짐' : '맞춰 가는 중';
     return [
       `실시간 지연 ${d ? (d - this.v.currentTime).toFixed(1) : '-'}초`,
       `방송 지연   ${kind} · 조각 ${seg}초`,
-      `목표 거리   ${(base + (L.extra || 0)).toFixed(0)}초 (${mode}${L.extra ? ` · 네트워크 때문에 +${L.extra}초` : ''})`,
+      `목표 거리   ${(base + (L.extra || 0)).toFixed(0)}초 · ${mode}${L.extra ? ` +${L.extra}초` : ''}`,
       `상태        ${st}`,
     ];
   }
@@ -855,12 +855,18 @@ class Player {
     this.el.classList.add('ui'); this.el.classList.remove('nocursor');
     clearTimeout(this.uiT);
     const tileA = this.mode === 'tile' && window.TDAndroid; // 폰 멀티뷰 칸: 멈춰 있어도 3초 뒤 숨김 (위쪽 버튼과 같이)
-    this.uiT = setTimeout(() => {
+    let kept = 0;
+    const hide = () => {
+      // TV 리모컨 커서(.tvf)가 재생 칸 안의 버튼(조작 막대·진행 막대 등)에 있는 동안은 숨기지 않음: 숨으면 커서가 안 보인 채 보이지 않는 버튼이 눌렸음
+      // 리모컨을 8초 넘게 안 만지면 커서 테두리를 풀고 숨김 (전체 화면에서 막대가 계속 남지 않게. 다음 키를 누르면 같은 버튼에 다시 나타남)
+      const tf = this.el.querySelector('.tvf');
+      if (tf) { if (kept++ < 6) { this.uiT = setTimeout(hide, 1000); return; } tf.classList.remove('tvf'); }
       if ((!this.v.paused || tileA) && !this.menuOpen && !this.dragging) this.el.classList.remove('ui');
       // 전체 화면(또는 폰 리모컨의 극장·전체 화면)에서는 마우스를 잠시 안 움직이면 포인터를 숨김 (일시정지 중에도)
       const full = document.fullscreenElement === this.el || (this.mode !== 'tile' && document.body.classList.contains('rcFill'));
       if (full && !this.menuOpen && !this.dragging) this.el.classList.add('nocursor');
-    }, tileA ? 3000 : this.mode === 'tile' ? 1800 : 2600);
+    };
+    this.uiT = setTimeout(hide, tileA ? 3000 : this.mode === 'tile' ? 1800 : 2600);
   }
   flash(name, force) {
     if (this.mode === 'tile' && !force) return;
@@ -1260,11 +1266,11 @@ class Player {
     const CN = { vp09: 'VP9', av01: 'AV1', avc1: 'H.264', hev1: 'HEVC', hvc1: 'HEVC', mp4a: 'AAC', opus: 'Opus' };
     const cname = (x) => { x = String(x || ''); const k = x.split('.')[0]; return (CN[k] || k) + (x.includes('.') ? ' (' + x + ')' : ''); };
     let way = '', vfmt = '', vkbps = 0, afmt = '', levels = '';
-    if (e && e.tvn) way = '안드로이드 재생기 (ExoPlayer)';
-    else if (e && e.native) way = '아이폰 재생기 (HLS)';
-    else if (this.isHls()) way = '앱 재생기 · HLS' + (i.live ? ' 실시간' : '') + (this.fam ? ' ' + (CN[this.fam] || this.fam) + ' 계열' : '');
+    if (e && e.tvn) way = '안드로이드 재생기';
+    else if (e && e.native) way = '아이폰 재생기';
+    else if (this.isHls()) way = '앱 재생기 · HLS' + (this.fam ? ' ' + (CN[this.fam] || this.fam) : '');
     else if (c.offline) way = '보관본 (' + c.label + ')';
-    else if (c.compat) way = '앱 재생기 · 호환 단일 파일';
+    else if (c.compat) way = '앱 재생기 · 단일 파일';
     else if (e) way = '앱 재생기 · DASH';
     if (this.isHls() && e) {
       const cl = e.current(), hl = e.hls && e.hls.levels && cl ? e.hls.levels[cl.id] : null;
@@ -1281,21 +1287,20 @@ class Player {
     const hk = (cd) => { const h = Math.min(v.videoHeight, v.videoWidth) || 1080; return Engine.hwOk(cd, h) ? '예' : '아니오'; };
     const drop = q.totalVideoFrames ? ` (${(100 * (q.droppedVideoFrames || 0) / q.totalVideoFrames).toFixed(1)}%)` : '';
     const lines = [
-      `영상 ID     ${i.id || ''}${i.live ? ' · 실시간 방송' : ''}`,
+      `영상 ID     ${i.id || ''}${i.live ? ' · 실시간' : ''}`,
       `재생 방식   ${way}`,
       `받는 화질   ${vfmt || '-'}${vkbps ? ' · ' + Math.round(vkbps) + 'kbps' : ''}`,
       `화면 출력   ${v.videoWidth}x${v.videoHeight}`,
-      `영상 칸     ${Math.round(r.width)}x${Math.round(r.height)} ×${+dpr.toFixed(2)} = ${Math.round(r.width * dpr)}x${Math.round(r.height * dpr)}`,
-      `화질 고르기 ${e && e.auto && e.auto() ? '자동 (가장 높은 화질)' : '직접 ' + this.qLabel()}${levels ? ' · 고를 수 있는 화질 ' + levels : ''}`,
-      `코덱 설정   ${({ auto: '자동 (VP9 → AV1 → H.264)', avc1: 'H.264 우선', av01: 'AV1 우선' })[S.codec || 'auto'] || S.codec}`,
-      `하드웨어 해독 VP9 ${hk('vp09')} · AV1 ${hk('av01')} · H.264 ${hk('avc1')} (지금 해상도 기준)`,
+      `영상 칸     ${Math.round(r.width * dpr)}x${Math.round(r.height * dpr)}`,
+      `화질        ${e && e.auto && e.auto() ? '자동' : this.qLabel()}${levels ? ' · ' + levels : ''}`,
+      `코덱 설정   ${({ auto: '자동', avc1: 'H.264 우선', av01: 'AV1 우선' })[S.codec || 'auto'] || S.codec}`,
+      `하드웨어    VP9 ${hk('vp09')} · AV1 ${hk('av01')} · H.264 ${hk('avc1')}`,
       `소리        ${afmt || '-'}`,
-      `음량        ${Math.round((v.muted ? 0 : v.volume) * 100)}%${S.normalize ? ' · 평준화 ' + ((this.gainDb || 0) > 0 ? '+' + this.gainDb.toFixed(1) + 'dB 필요 (키우기는 안 함: 싱크 우선)' : (this.gainDb || 0).toFixed(1) + 'dB') : ''}`,
-      `소리 길     ${e && e.tvn ? '안드로이드 재생기가 바로 출력' : '브라우저가 바로 출력 (중간 소리 처리 없음)'}`,
-      `버퍼        ${e ? e.bufferedAhead().toFixed(1) : 0}초 앞까지`,
+      `음량        ${Math.round((v.muted ? 0 : v.volume) * 100)}%${S.normalize ? ' · 평준화 ' + ((this.gainDb || 0) > 0 ? '+' : '') + (this.gainDb || 0).toFixed(1) + 'dB' : ''}`,
+      `버퍼        ${e ? e.bufferedAhead().toFixed(1) : 0}초`,
       `받는 속도   ${e ? Math.round(e.kbps()) : 0} kbps${e && e.hls ? ' · 추정 ' + Math.round(e.hls.bandwidthEstimate / 1000) + ' kbps' : ''}`,
       `버린 프레임 ${q.droppedVideoFrames || 0} / ${q.totalVideoFrames || 0}${drop}`,
-      `시작 시간   정보 받기 ${sec(this.tm && this.tm.info)} · 첫 화면 ${sec(this.tm && this.tm.first)}`,
+      `시작 시간   정보 ${sec(this.tm && this.tm.info)} · 첫 화면 ${sec(this.tm && this.tm.first)}`,
     ];
     return lines.concat(this.liveStats());
   }
