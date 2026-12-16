@@ -2279,7 +2279,7 @@ function songMenu(s, at){
   if (s.artistId || s.albumId) items.push('-');
   if (s.artistId) items.push({ic: ICO.artist, label: '가수 페이지', fn: () => { if (tab !== 'search' && tab !== 'my' && tab !== 'hist' && tab !== 'top100' && tab !== 'genre') setTab('search'); openArtist(s.artistId, s.artist); }});
   if (s.albumId) items.push({ic: ICO.album, label: '앨범 보기', fn: () => openAlbum(s.albumId)});
-  items.push('-', {ic: '⟳', label: '곡 다시 받기 (가장 좋은 음질로)', fn: () => refetchSong(s)});
+  items.push('-', {ic: '⟳', label: '곡 다시 받기', fn: () => refetchSong(s)});
   popMenu(at, items);
 }
 // 곡 다시 받기: 받아 둔 소리 파일을 지우고 새로 받음 (듣던 곡이면 멈췄다가 같은 자리부터 다시)
@@ -2719,6 +2719,8 @@ const Settings = {
           <div class="seg" id="sStart">${[['play', '1위부터 바로 재생'], ['paused', '멈춘 채로 시작'], ['resume', '마지막 곡·방송 이어 듣기']].map(([k, n]) => `<button data-k="${k}" class="${sm === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
         <div class="setRow"><div class="sl2"><b>곡 사이 자연스럽게 넘기기</b><span>앞 곡이 끝나기 전에 다음 곡을 겹쳐 시작합니다(크로스페이드).</span></div>
           <select id="sXf">${[[0, '끄기'], [2, '2초'], [4, '4초'], [6, '6초'], [8, '8초']].map(([v, n]) => `<option value="${v}"${xfSec == v ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
+        ${window.ANDROID ? '' : `<div class="setRow"><div class="sl2"><b>음원 형식</b><span>유튜브에서 곡을 받을 때 쓰는 형식이에요. Opus(약 160kbps)가 음질이 더 좋고, AAC(약 128kbps)는 다른 프로그램에서 열기 쉬워요. 새로 받는 곡부터 적용돼요.</span></div>
+          <select id="sFmt">${[['opus', 'Opus (기본)'], ['aac', 'AAC']].map(([v, n]) => `<option value="${v}"${(srv.audioFmt || 'opus') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></div>`}
         <div class="setRow"><div class="sl2"><b>목록이 끝나면 비슷한 곡 이어 듣기</b><span>내 리스트·검색 곡 등을 다 들으면 비슷한 곡으로 계속 재생합니다. (차트는 처음부터 반복)</span></div>
           <label class="sw"><input type="checkbox" id="sRadio"${radioAuto ? ' checked' : ''}><span></span></label></div>
         <div class="setRow"><div class="sl2"><b>자주 듣는 가수 새 앨범 알림</b><span>자주 듣거나 리스트에 담은 가수의 새 앨범이 나오면 알려 줍니다.</span></div>
@@ -2742,6 +2744,8 @@ const Settings = {
     m.querySelector('.no').onclick = close; m.querySelector('.stX').onclick = close;
     m.querySelectorAll('#sStart button').forEach(b => b.onclick = () => { store.set('startMode', b.dataset.k); m.querySelectorAll('#sStart button').forEach(x => x.classList.toggle('on', x === b)); });
     m.querySelector('#sXf').onchange = e => { xfSec = +e.target.value; store.set('xfade', xfSec); };
+    const sFmt = m.querySelector('#sFmt');
+    if (sFmt) sFmt.onchange = async e => { try { await jpost('/api/settings', {audioFmt: e.target.value}); toast(e.target.value === 'aac' ? '이제부터 받는 곡은 AAC로 받아요' : '이제부터 받는 곡은 Opus로 받아요'); } catch(err){ toast(err.message); } };
     m.querySelector('#sRadio').onchange = e => { radioAuto = e.target.checked; store.set('radioAuto2', radioAuto); };
     m.querySelector('#sNr').onchange = e => { store.set('nrOn', e.target.checked); if (!e.target.checked) $('newBadge').textContent = ''; };
     const wmT = m.querySelector('#sWm');
