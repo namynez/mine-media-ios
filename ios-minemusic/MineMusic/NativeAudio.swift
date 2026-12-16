@@ -418,6 +418,9 @@ final class Voice {
     let i: Int
     unowned let owner: NativeAudio
     let player = AVAudioPlayerNode()
+    // 형식 바꾸개: 곡마다 표본 빈도가 다름(유튜브 AAC 44.1kHz · Opus 48kHz · 내 파일 여러 가지). 섞개(mixer)는 들어오는 형식이 바뀌어도
+    // 돌아가는 중에 다시 이을 수 있어서, 재생기는 여기에만 잇고 뒤(음량 보정 → 섞개)는 늘 같은 형식으로 둠
+    let conv = AVAudioMixerNode()
     let gain = AVAudioUnitEQ(numberOfBands: 0) // 곡별 음량 보정 (globalGain, 키우기도 됨)
     var url = ""
     var file: AVAudioFile?
@@ -436,9 +439,11 @@ final class Voice {
 
     init(i: Int, owner: NativeAudio) {
         self.i = i; self.owner = owner
-        owner.engine.attach(player); owner.engine.attach(gain)
-        owner.engine.connect(player, to: gain, format: nil)
-        owner.engine.connect(gain, to: owner.submix, fromBus: 0, toBus: AVAudioNodeBus(i), format: nil)
+        owner.engine.attach(player); owner.engine.attach(conv); owner.engine.attach(gain)
+        let fixed = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)
+        owner.engine.connect(player, to: conv, format: nil)
+        owner.engine.connect(conv, to: gain, format: fixed)
+        owner.engine.connect(gain, to: owner.submix, fromBus: 0, toBus: AVAudioNodeBus(i), format: fixed)
     }
 
     private var sr: Double { file?.processingFormat.sampleRate ?? 44100 }
@@ -529,12 +534,10 @@ final class Voice {
                     let cur = self.player.outputFormat(forBus: 0), nf = f.processingFormat
                     if cur.sampleRate != nf.sampleRate || cur.channelCount != nf.channelCount { // 형식이 같으면 다시 잇지 않음 (잇는 순간 잡음이 날 수 있어)
                         self.fadeTok += 1; self.player.stop()
-                        // 재생기→음량 보정만 새 형식(Opus는 48kHz)으로 잇고 음량 보정→섞개는 예전 형식(유튜브 AAC는 44.1kHz)으로 남으면
-                        // 음량 보정(EQ) 앞뒤 형식이 달라짐 (Opus가 재생은 되는데 소리가 안 나던 것의 유력한 원인) → 둘 다 새 형식으로, 섞개가 출력 형식으로 바꿈
+                        // 재생기 → 형식 바꾸개(섞개)만 새 형식으로 다시 이음. 음량 보정(EQ)은 돌아가는 중에 형식을 바꾸면 앱이 죽어서
+                        // (Opus 48kHz ↔ AAC 44.1kHz 곡을 오갈 때 죽던 원인) 늘 같은 형식으로 둠
                         self.owner.engine.disconnectNodeOutput(self.player)
-                        self.owner.engine.disconnectNodeOutput(self.gain)
-                        self.owner.engine.connect(self.player, to: self.gain, format: nf)
-                        self.owner.engine.connect(self.gain, to: self.owner.submix, fromBus: 0, toBus: AVAudioNodeBus(self.i), format: nf)
+                        self.owner.engine.connect(self.player, to: self.conv, format: nf)
                     }
                     self.owner.emit(self.i, "loadedmetadata", ["dur": self.duration, "buf": self.duration, "t": self.pausedAt])
                     if self.wantPlay { self.startAt(self.pausedAt) }
