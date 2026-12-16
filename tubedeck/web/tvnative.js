@@ -52,6 +52,7 @@
     s.textContent = `html.tvn,html.tvn body{background:transparent !important}
       #tvnHole{position:fixed;z-index:-1;pointer-events:none;box-shadow:0 0 0 300vmax var(--bg,#0b0b10);border-radius:0}
       html.tvn .pl.tvn{background:transparent !important}
+      html.tvn #dock .dbar{background:var(--surface)}
       html.tvn .pl.tvn video{opacity:0 !important}
       .pl .tvnCap{position:absolute;left:50%;bottom:12%;transform:translateX(-50%);max-width:86%;padding:4px 12px;border-radius:6px;background:rgba(8,8,8,.75);color:#fff;font-size:clamp(14px,3.2cqh,30px);line-height:1.4;text-align:center;white-space:pre-line;pointer-events:none;z-index:3}
       .pl.ui .tvnCap{bottom:20%}
@@ -76,7 +77,7 @@
     raf = requestAnimationFrame(track);
     if (!v) return;
     const pl = v.closest('.pl') || v;
-    clipUnder(pl);
+    clipUnder(pl); cutBelow(pl);
     if (pl.parentElement !== lastParent) { lastParent = pl.parentElement; makeChain(pl); }
     const r = pl.getBoundingClientRect();
     const cs = getComputedStyle(pl);
@@ -106,6 +107,30 @@
     }
     for (const el of clipped) if (!want.includes(el)) el.style.clipPath = '';
     clipped = want;
+  }
+  // 영상이 화면 위에 떠 있는 창(다른 화면으로 가면 나오는 작은 재생 창 등)에 있을 때:
+  // 재생기 영상은 앱 화면 맨 뒤에 있어서, 그 창 밑에 깔린 목록·글이 투명한 영상 칸으로 비쳐 영상을 가림
+  // → 그 창보다 아래에 그려지는 화면 덩어리마다 창 자리만큼 구멍을 뚫음 (화면 덩어리 기준이라 굴려도 어긋나지 않음)
+  let cut = new Map();
+  function cutBelow(pl) {
+    const want = new Map();
+    let top = pl; while (top.parentElement && top.parentElement !== document.body) top = top.parentElement;
+    const tcs = top.parentElement === document.body ? getComputedStyle(top) : null;
+    if (tcs && tcs.position === 'fixed' && !document.querySelector('.fakeFs')) {
+      const R = top.getBoundingClientRect(), tz = parseInt(tcs.zIndex, 10) || 0, f = (n) => Math.round(n * 10) / 10;
+      for (const el of document.body.children) {
+        if (el === top || el === hole || /^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) continue;
+        const cs = getComputedStyle(el); if (cs.display === 'none') continue;
+        if (cs.position !== 'static' && (parseInt(cs.zIndex, 10) || 0) > tz) continue; // 작은 창 위에 뜨는 것(메뉴·알림 등)은 그대로
+        const r = el.getBoundingClientRect();
+        const x0 = Math.max(R.left, r.left), y0 = Math.max(R.top, r.top), x1 = Math.min(R.right, r.right), y1 = Math.min(R.bottom, r.bottom);
+        if (x1 <= x0 || y1 <= y0) continue;
+        want.set(el, `path(evenodd, "M0 0H${f(r.width)}V${f(r.height)}H0Z M${f(x0 - r.left)} ${f(y0 - r.top)}H${f(x1 - r.left)}V${f(y1 - r.top)}H${f(x0 - r.left)}Z")`);
+      }
+    }
+    for (const [el, p] of want) if (cut.get(el) !== p) el.style.clipPath = p;
+    for (const el of cut.keys()) if (!want.has(el)) el.style.clipPath = '';
+    cut = want;
   }
   // 진단: 영상 칸 가운데에 겹친 요소 중 투명하지 않은 것 (이게 있으면 뒤의 안드로이드 재생기가 가려짐) → 엔진 기록
   let diagN = 0;
@@ -178,6 +203,7 @@
     const video = v; v = null;
     cancelAnimationFrame(raf);
     for (const el of clipped) el.style.clipPath = ''; clipped = [];
+    for (const el of cut.keys()) el.style.clipPath = ''; cut = new Map();
     // 다음 영상으로 바로 넘어가면 재생기 화면을 그대로 씀 (깜빡임 없이), 아니면 잠시 뒤 닫음
     clearTimeout(stopT); stopT = setTimeout(() => { if (!v) try { A.nvStop(); } catch (e) { } }, 400);
     try { A.nvRect(JSON.stringify({ vis: false })); } catch (e) { }

@@ -360,6 +360,7 @@ body.watching #side{background:var(--bg2)}
 .ptip{position:absolute;bottom:26px;transform:translateX(-50%);background:rgba(20,20,26,.95);padding:5px 9px;border-radius:7px;font-size:12px;font-weight:600;white-space:nowrap;pointer-events:none;display:none;text-align:center;line-height:1.35}
 .ptip .pc{color:#ccc;font-weight:500;max-width:240px;overflow:hidden;text-overflow:ellipsis}
 .prog2:hover .ptip,.prog2.drag .ptip{display:block}
+.ptip.fx{position:fixed;bottom:auto;transform:translate(-50%,-100%);z-index:200}
 .crow{display:flex;align-items:center;gap:2px;height:46px}
 .cb{width:42px;height:42px;display:grid;place-items:center;border-radius:50%;color:#fff;opacity:.92;position:relative}
 .cb:hover{opacity:1;background:#ffffff14}
@@ -1173,6 +1174,9 @@ html.pipMode .pl.pipT{position:fixed!important;left:0!important;top:0!important;
 html.pipMode .pl.pipT>:not(video){display:none!important}
 html.pipMode .pl.pipT video{width:100%!important;height:100%!important;object-fit:contain!important}
 html.pipMode #toasts,html.pipMode #top{display:none!important}
+/* 안드로이드 재생기: 영상 칸이 투명해서 PIP 창에 밑의 목록·메뉴가 비쳐 보였음 → 영상 칸 말고는 모두 숨김 */
+html.pipMode.tvn body *{visibility:hidden!important}
+html.pipMode.tvn .pl.pipT,html.pipMode.tvn .pl.pipT *{visibility:visible!important}
 /* ---------- 안드로이드: 영상 화면을 폰에 맞게 ---------- */
 html.android .watch,html.android .watch.theater{padding:0 0 80px;gap:0;grid-template-columns:minmax(0,1fr)}
 html.android .wPlayerSlot{position:sticky;top:0;z-index:25;border-radius:0!important;margin:0!important;background:#000}

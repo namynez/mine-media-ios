@@ -779,14 +779,21 @@ class Player {
     const posOf = (e) => { const r = rail.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
     const showTip = (f) => {
       const L = this.liveSpan(), t = this.timeAt(f);
-      const ch = this.chapterAt(t);
-      tip.innerHTML = this.sbHTML(t) + (ch ? `<div class="pc">${esc(ch.title)}</div>` : '') + (L ? (L.dvr ? '-' + fmtTime(L.b - t) : '실시간') : fmtTime(t));
+      tip.innerHTML = this.sbHTML(t) + (L ? (L.dvr ? '-' + fmtTime(L.b - t) : '실시간') : fmtTime(t));
       const r = rail.getBoundingClientRect(), w = tip.offsetWidth || 60;
-      const x = Math.max(w / 2, Math.min(r.width - w / 2, f * r.width));
-      tip.style.left = x + 'px';
+      // 앱 안 작은 재생 창: 창이 낮아 미리보기가 창 밖으로 잘림 → 창 위로 띄워서 (화면 기준 위치)
+      // (재생 칸은 container-type:size 라 그 안에서는 화면 기준으로 못 띄움 → 미리보기를 잠시 body 로 옮김)
+      const fx = !!this.el.closest('#dock'); tip.classList.toggle('fx', fx);
+      if (fx && tip.parentElement !== document.body) document.body.appendChild(tip);
+      if (!fx && tip.parentElement !== pg) pg.appendChild(tip);
+      tip.style.display = fx ? 'block' : '';
+      if (fx) { tip.style.left = Math.max(w / 2 + 4, Math.min(innerWidth - w / 2 - 4, r.left + f * r.width)) + 'px'; tip.style.top = (r.top - 10) + 'px'; }
+      else { tip.style.top = ''; tip.style.left = Math.max(w / 2, Math.min(r.width - w / 2, f * r.width)) + 'px'; }
       $('.hoverbar').style.width = f * 100 + '%';
     };
+    const hideTip = () => { if (tip.classList.contains('fx')) tip.style.display = 'none'; };
     pg.addEventListener('mousemove', (e) => showTip(posOf(e)));
+    pg.addEventListener('mouseleave', () => { if (!this.dragging) hideTip(); });
     pg.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.stopPropagation();
@@ -794,7 +801,7 @@ class Player {
       const mv = (ev2) => { const f = posOf(ev2); showTip(f); this.drawPlayed(this.frac(this.timeAt(f))); };
       const up = (ev2) => {
         pg.removeEventListener('pointermove', mv); pg.removeEventListener('pointerup', up); pg.removeEventListener('pointercancel', up);
-        pg.classList.remove('drag'); this.dragging = false;
+        pg.classList.remove('drag'); this.dragging = false; hideTip();
         const L = this.liveSpan();
         if (L && !L.dvr) { if (L.b - this.v.currentTime > this.liveTarget() + 3) this.liveJump(); return; } // 되감기 없는 실시간: 늦었을 때만 따라잡기
         this.seek(this.timeAt(posOf(ev2)));
@@ -1096,7 +1103,11 @@ class Player {
     const col = within % sb.cols, row = Math.floor(within / sb.cols);
     // 플레이어 크기에 맞춤 (폰의 작은 플레이어에서 화면 밖으로 나가지 않게): 가로는 플레이어의 1/3, 세로는 절반 이하
     const W = this.el.clientWidth || 640, H = this.el.clientHeight || 360, tile = this.mode === 'tile';
-    const maxW = Math.min(tile ? 120 : 200, W * 0.34), maxH = Math.min(sb.h > sb.w ? (tile ? 100 : 170) : (tile ? 68 : 113), H * 0.42);
+    // 진행 막대 위 남은 높이 안에 (작은 재생 창은 높이가 낮아 미리보기 위쪽이 잘렸음): 막대 위 26px + 시간 글자·여백 약 32px를 뺀 만큼
+    const pg = this.$('.prog2'), fx = !!this.el.closest('#dock'), pt = pg && pg.offsetParent ? pg.getBoundingClientRect().top : 0;
+    const above = !pt ? H : fx ? pt - 10 - 32 : pt - this.el.getBoundingClientRect().top - 26 - 32; // 작은 재생 창은 창 위 화면까지 씀
+    const maxW = fx ? Math.min(200, innerWidth * 0.5) : Math.min(tile ? 120 : 200, W * 0.34);
+    const maxH = Math.max(24, Math.min(sb.h > sb.w ? (tile ? 100 : 170) : (tile ? 68 : 113), fx ? 1e9 : H * 0.42, above));
     const sc = Math.min(maxW / sb.w, maxH / sb.h), dw = Math.round(sb.w * sc), dh = Math.round(sb.h * sc);
     const url = sb.urls[Math.min(page, sb.urls.length - 1)];
     // 다음 장 미리 받기
