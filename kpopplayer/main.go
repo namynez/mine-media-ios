@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -174,6 +175,9 @@ func main() {
 	loadSettings()
 	go pruneAudioCache()
 	setStatus("시작하는 중…")
+	if runtime.GOOS == "ios" {
+		go fixOldCAFs() // 예전 모양으로 옮겨 담은 Opus CAF를 아이폰에서 재생되는 모양으로
+	}
 	if onAndroid {
 		androidReady() // 폰: yt-dlp 대신 유튜브 내부 API (ytx.go)
 	} else {

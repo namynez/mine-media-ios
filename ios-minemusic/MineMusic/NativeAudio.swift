@@ -507,13 +507,16 @@ final class Voice {
                 do {
                     try FileManager.default.moveItem(at: loc, to: dst)
                     let f = try AVAudioFile(forReading: dst)
+                    if dst.pathExtension.lowercased() == "caf" && f.length <= 0 { // Opus CAF를 열었는데 길이를 모름 = 재생할 것이 없음 (소리 없이 시간만 감) → AAC로
+                        throw NSError(domain: "MineMusic", code: 4)
+                    }
                     self.tmp = dst; self.file = f
                     self.envelope = nil
                     DispatchQueue.global(qos: .utility).async { // 곡 전체 음량 모양 (잠금 화면 카드)
                         let env = Voice.envelope(dst)
                         DispatchQueue.main.async {
                             // Opus(CAF)를 풀었는데 처음부터 끝까지 소리가 0이면 아이폰이 이 형식을 제대로 못 푼 것 → 화면이 이 곡만 AAC로 다시 받음
-                            if self.url == u, dst.pathExtension.lowercased() == "caf", let env, env.allSatisfy({ $0 == 8 }) {
+                            if self.url == u, dst.pathExtension.lowercased() == "caf", env == nil || env!.allSatisfy({ $0 == 8 }) {
                                 self.owner.emit(self.i, "error", ["code": 4, "msg": "Opus 소리를 풀지 못했어요"])
                                 return
                             }

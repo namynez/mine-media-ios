@@ -10,6 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
 )
 
 // EBML 길이 수(vint): 첫 바이트의 앞쪽 0 개수로 길이. keep=true 면 표시 비트를 남김(요소 ID)
@@ -272,8 +275,19 @@ func webmOpusToCAF(w []byte) ([]byte, error) {
 	if ch < 1 || ch > 2 {
 		return nil, fmt.Errorf("Opus %d채널은 지원 안 함", ch)
 	}
-	// 묶음마다 길이가 같으면 desc에 적고, 다르면 패킷 표에 길이까지 적음
-	fpp := opusPacketFrames(packets[0])
+	_ = preSkip // 앞부분 건너뛰기는 쓰지 않음 (아이폰에서 되는 것으로 알려진 변환기와 같게. 6.5ms 정도라 들리지 않음)
+	return writeOpusCAF(packets, ch)
+}
+
+const cafMark = "MineMusic caf 2" // 이 모양으로 만든 CAF (예전 모양은 고쳐 씀)
+
+// Opus 묶음들 → CAF. 아이폰에서 재생되는 것으로 알려진 Opus CAF와 같은 모양:
+// desc(opus 48k, 묶음 길이) · chan · info · data · pakt(묶음 크기, 앞부분 건너뛰기 0)
+func writeOpusCAF(packets [][]byte, ch int) ([]byte, error) {
+	if len(packets) == 0 || ch < 1 || ch > 2 {
+		return nil, errors.New("Opus 묶음 없음")
+	}
+	fpp := opusPacketFrames(packets[0]) // 묶음마다 길이가 같으면 desc에 적고, 다르면 패킷 표에 길이까지 적음
 	var total int64
 	for _, p := range packets {
 		f := opusPacketFrames(p)
@@ -313,15 +327,24 @@ func webmOpusToCAF(w []byte) ([]byte, error) {
 	binary.Write(&chn, be, uint32(0))
 	binary.Write(&chn, be, uint32(0))
 	chunk("chan", chn.Bytes())
-	// 패킷 표: 묶음 수 · 실제 소리 길이 · 앞부분 버릴 길이(pre-skip) · 끝 여분, 그다음 묶음마다 크기(가변 길이 수)
-	var pk bytes.Buffer
-	valid := total - int64(preSkip)
-	if valid < 0 {
-		valid = 0
+	var info bytes.Buffer
+	binary.Write(&info, be, uint32(1))
+	info.WriteString("encoder\x00" + cafMark + "\x00")
+	chunk("info", info.Bytes())
+	dataLen := 4
+	for _, p := range packets {
+		dataLen += len(p)
 	}
+	o.WriteString("data")
+	binary.Write(&o, be, int64(dataLen))
+	binary.Write(&o, be, uint32(0)) // edit count
+	for _, p := range packets {
+		o.Write(p)
+	}
+	var pk bytes.Buffer
 	binary.Write(&pk, be, int64(len(packets)))
-	binary.Write(&pk, be, valid)
-	binary.Write(&pk, be, int32(preSkip))
+	binary.Write(&pk, be, total) // 실제 소리 길이
+	binary.Write(&pk, be, int32(0))
 	binary.Write(&pk, be, int32(0))
 	vlq := func(v uint64) {
 		var tmp [10]byte
@@ -333,20 +356,120 @@ func webmOpusToCAF(w []byte) ([]byte, error) {
 		}
 		pk.Write(tmp[k:])
 	}
-	dataLen := 4
 	for _, p := range packets {
 		vlq(uint64(len(p)))
 		if fpp == 0 {
 			vlq(uint64(opusPacketFrames(p)))
 		}
-		dataLen += len(p)
 	}
 	chunk("pakt", pk.Bytes())
-	o.WriteString("data")
-	binary.Write(&o, be, int64(dataLen))
-	binary.Write(&o, be, uint32(0)) // edit count
-	for _, p := range packets {
-		o.Write(p)
-	}
 	return o.Bytes(), nil
+}
+
+// 예전 모양으로 만든 Opus CAF → 묶음들 (고쳐 쓰기용). 이미 새 모양이면 ok=false
+func readOldOpusCAF(b []byte) (packets [][]byte, ch int, ok bool) {
+	if len(b) < 8 || string(b[:4]) != "caff" || bytes.Contains(b[:min(len(b), 256)], []byte(cafMark)) {
+		return nil, 0, false
+	}
+	be := binary.BigEndian
+	var sizes []int
+	var data []byte
+	var fpp uint32
+	for i := 8; i+12 <= len(b); {
+		t := string(b[i : i+4])
+		n := int64(be.Uint64(b[i+4 : i+12]))
+		i += 12
+		if n < 0 || int64(i)+n > int64(len(b)) {
+			return nil, 0, false
+		}
+		d := b[i : i+int(n)]
+		switch t {
+		case "desc":
+			if len(d) < 32 || string(d[8:12]) != "opus" {
+				return nil, 0, false
+			}
+			fpp, ch = be.Uint32(d[20:24]), int(be.Uint32(d[24:28]))
+		case "pakt":
+			if len(d) < 24 {
+				return nil, 0, false
+			}
+			np := int(be.Uint64(d[0:8]))
+			q := d[24:]
+			rd := func() (uint64, bool) {
+				var v uint64
+				for k := 0; k < len(q) && k < 10; k++ {
+					v = v<<7 | uint64(q[k]&0x7F)
+					if q[k]&0x80 == 0 {
+						q = q[k+1:]
+						return v, true
+					}
+				}
+				return 0, false
+			}
+			for k := 0; k < np; k++ {
+				v, good := rd()
+				if !good {
+					return nil, 0, false
+				}
+				sizes = append(sizes, int(v))
+				if fpp == 0 {
+					if _, good = rd(); !good {
+						return nil, 0, false
+					}
+				}
+			}
+		case "data":
+			if len(d) < 4 {
+				return nil, 0, false
+			}
+			data = d[4:]
+		}
+		i += int(n)
+	}
+	if ch == 0 || len(sizes) == 0 {
+		return nil, 0, false
+	}
+	for _, sz := range sizes {
+		if sz > len(data) {
+			return nil, 0, false
+		}
+		packets = append(packets, data[:sz])
+		data = data[sz:]
+	}
+	return packets, ch, true
+}
+
+// 아이폰: 예전 모양으로 옮겨 담은 Opus CAF를 새 모양으로 고쳐 씀 (엔진 시작할 때 한 번)
+func fixOldCAFs() {
+	dirs := []string{keepDir()}
+	if cd := cacheDir(); !sameDir(cd, dirs[0]) {
+		dirs = append(dirs, cd)
+	}
+	n := 0
+	for _, d := range dirs {
+		ents, _ := os.ReadDir(d)
+		for _, e := range ents {
+			if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".caf") {
+				continue
+			}
+			p := filepath.Join(d, e.Name())
+			b, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			pk, ch, ok := readOldOpusCAF(b)
+			if !ok {
+				continue
+			}
+			nb, err := writeOpusCAF(pk, ch)
+			if err != nil || os.WriteFile(p+".part", nb, 0644) != nil || os.Rename(p+".part", p) != nil {
+				logf("CAF 고쳐 쓰기 실패 %s: %v", e.Name(), err)
+				continue
+			}
+			n++
+		}
+	}
+	if n > 0 {
+		logf("예전 모양 Opus CAF %d곡을 고쳐 썼어요", n)
+	}
 }
