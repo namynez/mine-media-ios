@@ -22,9 +22,16 @@
     f.innerHTML = `<div class="setRow"><div class="${lc}"><b>화면 모양</b><span>자동: TV에서는 TV 화면(리모컨 방향키로 이동), 폰·태블릿에서는 원래 화면. ${isTVDev ? '이 기기는 TV로 알아봤어요.' : '이 기기는 TV가 아닌 것으로 알아봤어요.'}</span></div>
         <select class="tvMode">${opt([['auto', '자동'], ['phone', '휴대폰'], ['tv', 'TV']], mode)}</select></div>
       <div class="setRow"${TV.on ? '' : ' hidden'}><div class="${lc}"><b>TV 화면 크기</b><span>글자·버튼이 작거나 크면 바꿔 보세요.</span></div>
-        <select class="tvSize">${opt([['s', '작게'], ['m', '보통'], ['l', '크게']], ls('tvSize', 'm'))}</select></div>`;
-    f.querySelector('.tvMode').onchange = (e) => { lsSet('tvMode', e.target.value); location.reload(); };
-    f.querySelector('.tvSize').onchange = (e) => { lsSet('tvSize', e.target.value); location.reload(); };
+        <select class="tvSize">${opt([['s', '작게'], ['m', '보통'], ['l', '크게']], ls('tvSize', 'm'))}</select></div>
+      ${window.TDAndroid && typeof AND.nvLoad === 'function' ? `<div class="setRow"><div class="${lc}"><b>안드로이드 재생기 사용</b><span>유튜브 앱처럼 안드로이드 기본 영상 재생기로 봐요. TV에서는 화질 보정이 들어가 색감·선명도가 좋아요. '전체 화면만'은 일반 화면은 앱 재생기, 전체 화면으로 키울 때만 안드로이드 재생기예요(바뀔 때 1~2초 끊김).</span></div>
+        <select class="tvPlayer">${opt([['all', '영상 보기 화면 전체'], ['fs', '전체 화면만'], ['off', '안 씀']], ls('tvPlayer', 'all'))}</select></div>` : ''}
+      ${typeof AND.setTvMargin === 'function' ? `<div class="setRow"${TV.on ? '' : ' hidden'}><div class="${lc}"><b>화면 가장자리 맞춤</b><span>TV가 화면 가장자리를 잘라 보여 주면 늘려 보세요. 앱 화면 전체가 안쪽으로 들어오고 둘레는 검게 나와요.</span></div>
+        <select class="tvMargin">${opt([['0', '없음'], ['10', '1%'], ['15', '1.5%'], ['20', '2%'], ['25', '2.5% (TV 권장 여백)'], ['30', '3%'], ['40', '4%'], ['50', '5%']], String((() => { try { return AND.tvMargin(); } catch (e) { return 0; } })()))}</select></div>` : ''}`;
+    // addEventListener: 앱의 설정 화면이 고르기 상자의 onchange를 덮어쓰는 경우가 있어서
+    f.querySelector('.tvMode').addEventListener('change', (e) => { e.stopImmediatePropagation(); lsSet('tvMode', e.target.value); location.reload(); });
+    f.querySelector('.tvSize').addEventListener('change', (e) => { e.stopImmediatePropagation(); lsSet('tvSize', e.target.value); location.reload(); });
+    const tp = f.querySelector('.tvPlayer'); if (tp) tp.addEventListener('change', (e) => { e.stopImmediatePropagation(); lsSet('tvPlayer', e.target.value); try { const P = typeof Watch !== 'undefined' && Watch.player; if (P && P.tvnSwitch) P.tvnSwitch(); } catch (x) { } });
+    const mg = f.querySelector('.tvMargin'); if (mg) mg.addEventListener('change', (e) => { e.stopImmediatePropagation(); try { AND.setTvMargin(+e.target.value); } catch (x) { } });
     const fr = document.createDocumentFragment(); while (f.firstChild) fr.appendChild(f.firstChild); return fr;
   };
   if (!TV.on) return;
@@ -41,6 +48,13 @@
     html.tv #ol li.tvf .ac,html.tv #ol li.tvf .mo,html.tv #ol li:has(.tvf) .ac,html.tv #ol li:has(.tvf) .mo{display:flex !important;opacity:1 !important;position:absolute;top:50%;width:36px;height:36px;margin-top:-18px;border-radius:50%;background:#2a2f3b;color:#fff;z-index:2}
     html.tv #ol li.tvf .ac,html.tv #ol li:has(.tvf) .ac{right:10px}
     html.tv #ol li.tvf .mo,html.tv #ol li:has(.tvf) .mo{right:54px}
+    /* TV 색: 물 빠진 듯 흐리고 글자가 탁해 보이는 것 → 바탕은 더 깊은 중립 검정(푸른빛 뺌), 글자는 더 밝고 또렷하게, 반투명 흐림 효과는 끔 */
+    html.tv{--bg:#070707;--bg2:#0e0e0e;--surface:#171717;--surface2:#202020;--surface3:#2b2b2b;--line:#2e2e2e;--line2:#3a3a3a;--text:#ffffff;--sub:#d4d6dc;--dim:#a8aab2;--panel:#161616;--panel2:#1e1e1e}
+    html.tv .hsRow{--hsbg:#121212} html.tv #tabs.hsRow{--hsbg:#0b0b0b}
+    html.tv body{-webkit-font-smoothing:auto;font-weight:500}
+    html.tv *{backdrop-filter:none !important;-webkit-backdrop-filter:none !important}
+    html.tv #top{background:var(--bg) !important}
+    html.tv .fakeFsR{display:none !important}
     html.tv ::-webkit-scrollbar{width:0;height:0}
     html.tv *{scroll-behavior:auto !important}`;
   (document.head || document.documentElement).appendChild(st);

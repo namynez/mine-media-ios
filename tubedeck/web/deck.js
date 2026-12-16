@@ -156,7 +156,7 @@ const Deck = {
     r.querySelector('.fs').onclick = () => {
       const g = r.querySelector('.deckMain');
       if (document.fullscreenElement) return document.exitFullscreen();
-      if (window.TDiOS) return IosFS.toggle(g); // 아이폰: 앱이 가로로 돌려 꽉 채움 (일반 재생과 같은 방식, 닫기는 멀티뷰의 ✕)
+      if (window.TDiOS || (window.TVNav && TVNav.on)) return IosFS.toggle(g); // 아이폰: 앱이 가로로 돌려 꽉 채움 (일반 재생과 같은 방식, 닫기는 멀티뷰의 ✕)
       if (g.classList.contains('fakeFs')) return fakeFs(g, false);
       if (g.requestFullscreen) g.requestFullscreen().catch(() => fakeFs(g, true)); else fakeFs(g, true);
     };

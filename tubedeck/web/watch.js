@@ -24,7 +24,7 @@ const Watch = {
 
   init() {
     this.player = new Player({
-      mode: 'main',
+      mode: 'main', tvn: true, // TV 모드: 영상 칸 안에서 안드로이드 기본 영상 재생기로 (tvnative.js)
       onEnded: () => this.ended(),
       onNext: () => this.next(true),
       onPrev: () => this.prev(),

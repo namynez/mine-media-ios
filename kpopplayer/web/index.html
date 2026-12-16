@@ -35,6 +35,8 @@
   .artist{margin-top:6px;font-size:15px;color:#cfd4dc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .album{margin-top:3px;font-size:13px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .yt{margin-top:10px;font-size:11.5px;color:#7d8492;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .aq{margin-top:4px;font-size:11.5px;color:#8f97a6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+  .aq:empty{display:none}
   .status{margin-top:6px;font-size:12px;color:var(--sub);min-height:16px;display:flex;align-items:center;gap:7px}
   .status.warn{color:var(--warn)}
   .status .dot{width:12px;height:12px;border:2px solid #3a404c;border-top-color:var(--accent);border-radius:50%;animation:sp .9s linear infinite}
@@ -607,6 +609,7 @@
           <div class="artist" id="artist"></div>
           <div class="album" id="album"></div>
           <div class="yt" id="yt"></div>
+          <div class="aq" id="aq" title="지금 곡의 재생 정보"></div>
           <div class="nowActs" id="nowActs">
             <button id="bNowAdd" title="지금 곡을 리스트에 담기">＋ 담기</button>
             <button id="bNowRadio" title="이 곡과 비슷한 곡을 이어서 듣기">📻 비슷한 곡</button>
@@ -1409,6 +1412,28 @@ function setNorm(on){
   if (curRes) $('yt').textContent = ytLine(curRes);
 }
 $('bNorm').onclick = () => setNorm(!normOn);
+// 지금 곡의 재생 정보 한 줄: 코덱 · 비트레이트 · 샘플레이트 · 채널 · 저장 위치(크기)
+let aqTok = 0;
+function aqShow(t, res, el){
+  const box = $('aq'); box.textContent = ''; const my = ++aqTok;
+  if (!res || !res.id) return;
+  const go = async () => {
+    if (t !== token || my !== aqTok) return;
+    let d; try { d = await fetch('/api/audioinfo?id=' + encodeURIComponent(res.id), {cache: 'no-store'}).then(r => r.json()); } catch(e){ return; }
+    if (t !== token || my !== aqTok || !d) return;
+    const dur = (isFinite(el.duration) && el.duration > 0) ? el.duration : (res.duration || 0);
+    const where = {temp: '임시 저장', keep: '보관', file: (window.ANDROID ? '폰' : 'PC') + ' 음악 파일', none: '받는 중'}[d.where] || '';
+    const parts = [];
+    if (d.codec) parts.push(d.codec);
+    if (d.size && dur) parts.push('약 ' + Math.round(d.size * 8 / dur / 1000) + 'kbps');
+    if (d.sr) parts.push((d.sr / 1000).toString().replace(/\.0$/, '') + 'kHz');
+    if (d.ch) parts.push(d.ch === 2 ? '스테레오' : d.ch === 1 ? '모노' : d.ch + '채널');
+    if (where) parts.push(where + (d.size ? ' ' + (d.size / 1e6).toFixed(1) + 'MB' : ''));
+    if (d.lq) parts.push('데이터 절약 음질');
+    box.textContent = parts.join(' · ');
+  };
+  if (el.readyState >= 1) go(); else el.addEventListener('loadedmetadata', go, {once: true});
+}
 function ytLine(res){ if (res.local) return (window.ANDROID ? '폰 파일: ' : 'PC 파일: ') + res.id.slice(2).split(/[\\/]/).pop() + (res.tx ? ' (변환해서 재생)' : ''); return '유튜브: ' + res.title + (res.channel ? ' · ' + res.channel : '') + (res.from === 'music' ? ' (공식 음원)' : '') + normNote(gainCache.get(res.id)); }
 
 /* ---------- 재생 ---------- */
@@ -1517,6 +1542,7 @@ async function playIndex(i, opt){
   else { if (opt.xfade) A[ai].pause(); clearEl(A[1-ai]); A[ai].src = srcOf(res); }
   preId = null; xfBusy = false;
   const el = A[ai];
+  aqShow(t, res, el);
   stopRamp(el);
   el.volume = old ? 0 : volume();
   if (old){ ramp(old, old.volume, 0, xfSec, () => { if (old !== A[ai]) clearEl(old); }); }
@@ -2558,7 +2584,7 @@ function markStations(){ document.querySelectorAll('.stc').forEach(c => c.classL
 function destroyHls(){ clearTimeout(radioRetryT); if (hlsR){ try { hlsR.destroy(); } catch(e){} hlsR = null; } }
 function showStation(st){
   $('title').textContent = st.name; $('artist').textContent = st.freq + ' · ' + st.desc;
-  $('album').textContent = ''; $('rank').textContent = '인터넷 라디오 · ' + st.group; $('yt').textContent = '';
+  $('album').textContent = ''; $('rank').textContent = '인터넷 라디오 · ' + st.group; $('yt').textContent = ''; aqTok++; $('aq').textContent = '라디오 · 실시간 방송';
   $('lbTitle').textContent = st.name; $('lbArtist').textContent = st.freq;
   $('mt').textContent = st.name; $('ma').textContent = '라디오 · ' + st.freq;
   document.title = st.name + ' · 차트플레이어';
@@ -3382,7 +3408,7 @@ const Storage = {
         <div class="pth">${ESC(d.cacheDir)}${d.cacheCustom ? '' : '  (기본 위치)'}</div>
         <div class="use"><span>${d.cacheCount}곡 · ${fmtSize(d.cacheSize)} 사용</span>${d.cacheFree ? `<span>· 드라이브 남은 공간 ${fmtSize(d.cacheFree)}</span>` : ''}</div>
         <div class="row"><button class="bt pri chC">${SVG_FOLDER.replace('<svg', '<svg style="width:15px;height:15px;display:inline;vertical-align:-3px;margin-right:4px"')}위치 바꾸기</button>${d.cacheCustom ? '<button class="bt defC">기본 위치로</button>' : ''}
-          <span style="flex:1"></span><span class="use">최대 용량</span><select class="maxC">${opts.map(o => `<option value="${o}"${o === d.cacheMaxMB ? ' selected' : ''}>${o >= 1024 ? (o/1024) + 'GB' : o + 'MB'}</option>`).join('')}</select></div></div>
+          <button class="bt clrC">비우기</button><span style="flex:1"></span><span class="use">최대 용량</span><select class="maxC">${opts.map(o => `<option value="${o}"${o === d.cacheMaxMB ? ' selected' : ''}>${o >= 1024 ? (o/1024) + 'GB' : o + 'MB'}</option>`).join('')}</select></div></div>
       <div class="stSec"><div class="tt">내 리스트 보관 <small>인터넷 없이 듣도록 내 리스트 곡을 계속 보관하는 곳</small></div>
         <div class="pth">${ESC(d.keepDir)}${d.keepCustom ? '' : '  (기본 위치)'}</div>
         <div class="use"><span>내 리스트 ${d.myCount}곡 중 ${d.keepCount}곡 보관 · ${fmtSize(d.keepSize)} 사용</span>${d.keepFree ? `<span>· 드라이브 남은 공간 ${fmtSize(d.keepFree)}</span>` : ''}</div>
@@ -3393,6 +3419,15 @@ const Storage = {
     m.querySelector('.chK').onclick = () => this.change('keep', d.keepDir, '내 리스트 보관 위치 고르기');
     const dc = m.querySelector('.defC'); if (dc) dc.onclick = () => this.apply('cache', '');
     const dk = m.querySelector('.defK'); if (dk) dk.onclick = () => this.apply('keep', '');
+    m.querySelector('.clrC').onclick = async () => {
+      if (!confirm('임시 저장한 곡 ' + d.cacheCount + '곡(' + fmtSize(d.cacheSize) + ')을 모두 지울까요?\n내 리스트에 보관한 곡과 지금 듣는 곡은 남겨요. 지운 곡은 다시 들을 때 새로 받아요.')) return;
+      try {
+        const r = await jpost('/api/cache/clear', {skip: [curRes && curRes.id, preId].filter(Boolean)});
+        toast('임시 저장 ' + r.removed + '곡(' + fmtSize(r.size) + ')을 지웠어요' + (r.kept ? ' · ' + r.kept + '곡은 사용 중이라 남김' : ''));
+        if (typeof ocRefresh === 'function') ocRefresh(true);
+      } catch(e){ toast('지우지 못했어요: ' + e.message); }
+      this.open();
+    };
     m.querySelector('.maxC').onchange = async (e) => { try { await jpost('/api/storage', {cacheMaxMB: +e.target.value}); toast('임시 저장 최대 용량을 바꿨어요'); } catch(err){ toast(err.message); } };
   },
   close(){ $('stModal').classList.remove('on'); },

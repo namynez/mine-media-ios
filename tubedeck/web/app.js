@@ -57,6 +57,18 @@ function toast(msg, opt = {}) {
 function vfIcon() { return `<svg class="vf" viewBox="0 0 24 24"><path d="${ICONS.verified}"/></svg>`; }
 function remember(it) { if (it && it.id && (it.type === 'video' || it.type === 'short' || !it.type)) { const o = META.get(it.id) || {}; META.set(it.id, Object.assign(o, it)); } return it; }
 function hq(id) { return TV.isTV(id) ? '' : LV.isLV(id) ? LV.thumb(id) : `https://i.ytimg.com/vi/${id}/hqdefault.jpg`; }
+// 성능 위주: 카드 썸네일은 고화질(1280x720, 유튜브 웹과 같은 것). hqdefault(480x360)는 위아래 검은 띠를 잘라 실제로는 480x270이라 흐림
+// 없는 영상(오래된 영상 등)은 유튜브가 120x90 회색 그림을 주므로 그때 hqdefault로
+function bigThumb(it) {
+  const u = it.thumb || hq(it.id);
+  if (!it.id || TV.isTV(it.id) || LV.isLV(it.id) || !/^[\w-]{11}$/.test(it.id)) return u;
+  if (!it.thumb || /i\.ytimg\.com\/vi(_webp)?\/[\w-]{11}\/(hqdefault|mqdefault|sddefault|default|hq720)\.(jpg|webp)/.test(u)) return `https://i.ytimg.com/vi/${it.id}/hq720.jpg`;
+  return u;
+}
+function thumbImg(it, extra = '') {
+  const fb = hq(it.id) || it.thumb || '';
+  return `<img loading="lazy" decoding="async" ${extra} src="${esc(bigThumb(it))}" data-fb="${esc(fb)}" onload="if(this.naturalWidth&&this.naturalWidth<=120&&!this.dataset.f){this.dataset.f=1;this.src=this.dataset.fb}" onerror="if(!this.dataset.f){this.dataset.f=1;this.src=this.dataset.fb}">`;
+}
 function plainItem(it) { return { id: it.id, title: it.title, thumb: it.thumb, channel: it.channel, channelId: it.channelId, avatar: it.avatar, duration: it.duration, type: it.type, live: it.live, members: it.members }; }
 
 // ---------- 메뉴(드롭다운·우클릭) ----------
@@ -174,7 +186,7 @@ const IosFS = {
       }
       if (!el.querySelector(':scope > .fakeFsR')) { // 가로·세로 바꾸기
         const r = h(`<button class="fakeFsR${withX ? ' withX' : ''}" title="가로·세로 바꾸기">${ic('rotate')}</button>`);
-        r.onclick = (e) => { e.stopPropagation(); try { webkit.messageHandlers.td.postMessage({ m: 'rotate', a: [] }); } catch (x) { } setTimeout(() => dispatchEvent(new Event('resize')), 400); };
+        r.onclick = (e) => { e.stopPropagation(); try { webkit.messageHandlers.td.postMessage({ m: 'rotate', a: [] }); } catch (x) { } try { if (window.TDAndroid && TDAndroid.fakeRotate) TDAndroid.fakeRotate(); } catch (x) { } setTimeout(() => dispatchEvent(new Event('resize')), 400); };
         el.appendChild(r);
       }
       // ✕·⟳ 는 컨트롤이 보일 때만: 일반 재생은 플레이어의 컨트롤(.ui)을 따르고, 멀티뷰는 터치하면 3초
@@ -184,6 +196,13 @@ const IosFS = {
       el._fsCb = cb || null; if (cb) cb(true);
     }
     try { webkit.messageHandlers.td.postMessage({ m: 'full', a: [!!el] }); } catch (e) { }
+    // 안드로이드 폰·태블릿: 가로로 돌리고 상태 표시줄 숨김 (세로 영상은 세로 그대로). TV는 그대로
+    try {
+      if (window.TDAndroid && TDAndroid.fakeFull && !(window.TVNav && TVNav.on)) {
+        const vv = el && el.querySelector && el.querySelector('video');
+        TDAndroid.fakeFull(!!el, !!(vv && vv.videoHeight > vv.videoWidth && vv.videoWidth > 0));
+      }
+    } catch (e) { }
     setTimeout(() => dispatchEvent(new Event('resize')), 350);
   },
 };
@@ -250,7 +269,7 @@ function thumbHTML(it, opt = {}) {
   const dur = it.live ? `<span class="dur live">${ic('live', 'sm').replace('class="i sm"', 'class="i sm" style="width:12px;height:12px;display:inline;vertical-align:-2px"')} 실시간</span>`
     : it.upcoming ? '<span class="dur up">예정</span>' : it.duration ? `<span class="dur">${esc(it.duration)}</span>` : '';
   const hov = opt.noHov ? '' : `<div class="hov"><button data-a="later" class="${LATER.has(it.id) ? 'done' : ''}">${ic(LATER.has(it.id) ? 'check' : 'later')}<span class="tip">나중에 볼 동영상</span></button><button data-a="deck">${ic('deck')}<span class="tip">멀티뷰에 추가</span></button></div>`;
-  return `<div class="thumb"><img loading="lazy" src="${esc(it.thumb || hq(it.id))}" onerror="this.src='${hq(it.id)}'">${it.anim && S.hoverPreview !== false ? `<img class="anim" data-src="${esc(it.anim)}">` : ''}${dur}${p > 0.01 ? `<div class="prog"><i style="width:${p * 100}%"></i></div>` : ''}${hov}</div>`;
+  return `<div class="thumb">${thumbImg(it)}${it.anim && S.hoverPreview !== false ? `<img class="anim" data-src="${esc(it.anim)}">` : ''}${dur}${p > 0.01 ? `<div class="prog"><i style="width:${p * 100}%"></i></div>` : ''}${hov}</div>`;
 }
 
 function statsLine(it) {
@@ -1294,7 +1313,7 @@ const Views = {
     const xb = v.querySelector('.xferBtn'); if (xb) xb.onclick = () => Xfer.open();
     const xps = v.querySelector('.xpSend'); if (xps) xps.onclick = () => XPin.send();
     const xpr = v.querySelector('.xpRecv'); if (xpr) xpr.onclick = () => XPin.recv();
-    $$('select', v).forEach(s => s.onchange = () => saveSettings({ [s.dataset.k]: s.value }));
+    $$('select[data-k]', v).forEach(s => s.onchange = () => saveSettings({ [s.dataset.k]: s.value }));
     $$('[data-hs]', v).forEach(t => t.onclick = () => {
       const k = t.dataset.hs, val = !homeShow(k); t.classList.toggle('on', val); saveSettings({ [k]: val }); viewCache.clear();
     });

@@ -80,9 +80,15 @@
     const v = this.v;
     if (!v.videoWidth) { this.toastIn('저장할 장면이 없습니다'); return; }
     try {
-      const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
-      c.getContext('2d').drawImage(v, 0, 0);
-      const b64 = c.toDataURL('image/jpeg', 0.95).split(',')[1];
+      let b64;
+      if (this.eng && this.eng.tvn) { // 안드로이드 재생기: 재생기 화면을 그대로 복사
+        b64 = await TVNV.snap();
+        if (!b64) throw new Error('재생기 화면을 복사하지 못했어요');
+      } else {
+        const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+        c.getContext('2d').drawImage(v, 0, 0);
+        b64 = c.toDataURL('image/jpeg', 0.95).split(',')[1];
+      }
       const name = ((this.meta && this.meta.title) || 'TubeDeck').slice(0, 40) + '_' + fmtTime(v.currentTime).replace(/:/g, '-');
       const r = String(TDAndroid.saveImage(b64, name) || '');
       if (!r.startsWith('ok')) throw new Error(r || '저장 실패');
@@ -422,6 +428,7 @@
     if (cmClose()) return true;
     if (typeof Shorts !== 'undefined' && Shorts.cmOpen && Shorts.root && Shorts.root.isConnected) { Shorts.toggleComments(false); return true; }
     const m = document.querySelector('.menu'); if (m) { m.remove(); return true; }
+    if (typeof IosFS !== 'undefined' && IosFS.el) { IosFS.set(null); return true; } // TV 전체 화면 끄기
     if (document.body.classList.contains('rcFill') && typeof RC !== 'undefined') { RC.view(''); return true; } // 폰 리모컨으로 켠 전체 화면 끄기
     const md = document.querySelector('#modal.on'); if (md) { md.classList.remove('on'); return true; }
     if (document.body.classList.contains('sideOpen')) { document.body.classList.remove('sideOpen'); return true; }

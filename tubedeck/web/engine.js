@@ -235,15 +235,43 @@ const Engine = (() => {
     if (!(mime in support)) support[mime] = !!(MSC && MSC.isTypeSupported(mime));
     return support[mime];
   }
+  // ---- 그래픽카드로 바로 풀 수 있는지 (MediaCapabilities, 처음에 한 번 물어 둠) ----
+  // 성능 위주: 같은 화질이면 VP9(유튜브 웹과 같음) → AV1 → H.264. 하드웨어로 못 푸는 코덱·화질은 피함
+  const HW = {}; // 'vp09-2160' → true/false
+  const HWQ = { vp09: 'video/webm; codecs="vp09.00.51.08"', av01: 'video/mp4; codecs="av01.0.12M.08"', avc1: 'video/mp4; codecs="avc1.640028"' };
+  const HWS = { 1080: [1920, 1080, 6e6], 1440: [2560, 1440, 12e6], 2160: [3840, 2160, 25e6], 4320: [7680, 4320, 60e6] };
+  const hwReady = (async () => {
+    const mc = navigator.mediaCapabilities; if (!mc || !mc.decodingInfo) return;
+    const jobs = [];
+    for (const c in HWQ) for (const h in HWS) {
+      if (c === 'avc1' && +h > 1080) continue;
+      const [w, hh, br] = HWS[h];
+      jobs.push(mc.decodingInfo({ type: 'media-source', video: { contentType: HWQ[c], width: w, height: hh, bitrate: br, framerate: 60 } })
+        .then(r => { HW[c + '-' + h] = !!(r.supported && r.smooth && r.powerEfficient); }).catch(() => { }));
+    }
+    await Promise.all(jobs);
+  })();
+  // 모르면: VP9·H.264는 된다고 보고, AV1·8K는 안 된다고 봄
+  function hwOk(codec, h) {
+    const k = h > 2160 ? 4320 : h > 1440 ? 2160 : h > 1080 ? 1440 : 1080;
+    const v = HW[codec + '-' + k];
+    if (v !== undefined) return v;
+    return codec === 'av01' ? false : k <= 2160;
+  }
+  function codecRank(codecPref) {
+    if (codecPref === 'avc1') return ['avc1', 'vp09', 'av01'];
+    if (codecPref === 'av01') return ['av01', 'vp09', 'avc1'];
+    return ['vp09', 'av01', 'avc1'];
+  }
   function usable(info, codecPref) {
     let v = (info.video || []).filter(f => supported(f.mime));
     if (codecPref === 'avc1') { const a = v.filter(f => f.codec === 'avc1'); if (a.length) v = v.filter(f => f.codec === 'avc1' || (f.h > Math.max(...a.map(x => x.h)))); }
-    // 같은 화질(높이·fps·HDR)은 하나만: avc1 우선(1080 이하), 그 이상은 av01→vp09
+    // 같은 화질(높이·fps·HDR)은 하나만: 하드웨어로 풀리는 것 중 코덱 우선순위(자동: VP9 → AV1 → H.264)
+    const rk = codecRank(codecPref), score = (f) => (hwOk(f.codec, shortSide(f)) ? 0 : 10) + Math.max(0, rk.indexOf(f.codec));
     const seen = new Map();
     for (const f of v) {
       const key = Math.min(f.h, f.w || f.h) + '/' + (f.fps > 30 ? 60 : 30) + '/' + (f.hdr ? 1 : 0);
-      if (!seen.has(key)) seen.set(key, f);
-      else if (codecPref === 'av01' && f.codec === 'av01' && seen.get(key).codec !== 'av01') seen.set(key, f);
+      if (!seen.has(key) || score(f) < score(seen.get(key))) seen.set(key, f);
     }
     return [...seen.values()].filter(f => !f.hdr || window.matchMedia('(dynamic-range: high)').matches);
   }
@@ -257,13 +285,10 @@ const Engine = (() => {
       const le = L.filter(f => shortSide(f) <= +pref);
       return le.length ? le.filter(f => shortSide(f) === shortSide(le[le.length - 1])).pop() : L[0];
     }
-    // 자동: 화면에 필요한 해상도 이상 중 가장 작은 것 (모자라면 가장 큰 것)
-    const need = (boxH || 720) * Math.min(window.devicePixelRatio || 1, 2) * 0.9;
-    const up = L.filter(f => shortSide(f) >= need);
-    if (!up.length) return L.filter(f => shortSide(f) === shortSide(L[L.length - 1])).pop();
-    const h = shortSide(up[0]);
-    // 같은 높이에서는 fps 높은 것
-    return up.filter(f => shortSide(f) === h).pop();
+    // 자동(성능 위주): 영상 칸 크기와 상관없이 그래픽카드가 부드럽게 푸는 것 중 가장 높은 화질 (같은 높이면 fps 높은 것)
+    const ok = L.filter(f => hwOk(f.codec, shortSide(f)));
+    const T = ok.length ? ok : L;
+    return T.filter(f => shortSide(f) === shortSide(T[T.length - 1])).pop();
   }
 
   let hlsLoading = null;
@@ -280,6 +305,7 @@ const Engine = (() => {
   class HlsEng {
     constructor(video, url, onFail, opt = {}) { this.video = video; this.url = url; this.onFail = onFail; this.opt = opt; this.isHls = true; }
     async start() {
+      if (window.TVNV && TVNV.can(this.opt)) return this.startTVN(); // TV: 안드로이드 기본 영상 재생기 (tvnative.js)
       // 아이폰(MediaSource 없음): hls.js 대신 아이폰 자체 HLS 재생기. 아이패드·PC·안드로이드는 그대로 hls.js
       if (window.TDiOS && !window.MediaSource && this.video.canPlayType('application/vnd.apple.mpegurl') && typeof S !== 'undefined' && S.iosPlayer === 'native') return this.startNative(); // 기본은 웹 재생기(hls.js)
       await loadHls();
@@ -288,15 +314,19 @@ const Engine = (() => {
       // 안드로이드: 재생 중 해상도가 바뀌면 화면이 멈춘 큰 화면 + 왼쪽 위 작은 화면(또는 일부 확대)으로 깨짐
       // → 화질을 하나로 고정하고, 바꿀 때는 처음부터 새로 붙임
       const lock = this.lock = !!window.TDAndroid && !this.opt.tile;
+      const topMode = !quick && !lock && !this.opt.tile && !this.opt.lowest && !(this.opt.cap && this.opt.cap !== 'auto'); // 처음부터 가장 높은 화질
       const h = this.hls = new Hls({
-        startPosition: this.opt.start > 0 ? this.opt.start : -1, autoStartLoad: !quick && !lock,
-        capLevelToPlayerSize: !this.opt.fixed && !lock, maxBufferLength: live ? 30 : quick ? 12 : (this.opt.tile ? 25 : 50), maxMaxBufferLength: quick ? 30 : 120,
-        backBufferLength: 40, liveSyncDurationCount: 3, enableWorker: true, abrEwmaDefaultEstimate: 4000000,
+        startPosition: this.opt.start > 0 ? this.opt.start : -1, autoStartLoad: !quick && !lock && !topMode,
+        // 성능 위주: 영상 칸 크기로 화질을 낮추지 않음 (멀티뷰 칸만 예외), 미리 넉넉히 받아 둠
+        capLevelToPlayerSize: !!this.opt.tile && !this.opt.fixed && !lock,
+        maxBufferLength: live ? 30 : quick ? 12 : (this.opt.tile ? 25 : 120), maxMaxBufferLength: quick ? 30 : (this.opt.tile ? 60 : 300),
+        maxBufferSize: (this.opt.tile || quick) ? 60e6 : (window.TDAndroid || window.TDiOS ? 150e6 : 300e6),
+        backBufferLength: 60, liveSyncDurationCount: 3, enableWorker: true, abrEwmaDefaultEstimate: 4000000,
         fragLoadingMaxRetry: 4, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 3,
       });
       this.retries = 0;
       h.on(Hls.Events.ERROR, (e, d) => {
-        if (lock && !d.fatal && d.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) this.stalled();
+        if (!d.fatal && d.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR && !quick && !this.opt.tile) this.stalled();
         if (!d.fatal) return;
         if (d.type === Hls.ErrorTypes.NETWORK_ERROR && ++this.retries < 4) { setTimeout(() => this.hls && this.hls.startLoad(), 800 * this.retries); }
         else if (d.type === Hls.ErrorTypes.MEDIA_ERROR && ++this.retries < 4) h.recoverMediaError();
@@ -314,8 +344,9 @@ const Engine = (() => {
         setTimeout(() => rej(new Error('재생목록을 받지 못했습니다')), 20000);
       });
       this.levels = h.levels.map((l, i) => ({ id: i, h: Math.min(l.height, l.width || l.height), w: l.width, fps: l.frameRate, codec: (l.videoCodec || '').split('.')[0], kbps: l.bitrate / 1000 }));
+      await Promise.race([hwReady, new Promise(r => setTimeout(r, 300))]);
       if (lock) {
-        const want = this.forcedH > 0 ? this.forcedH : quick ? 360 : (this.opt.cap && this.opt.cap !== 'auto' ? +this.opt.cap : (this.autoH || 720));
+        const want = this.forcedH > 0 ? this.forcedH : quick ? 360 : (this.opt.cap && this.opt.cap !== 'auto' ? +this.opt.cap : this.topH());
         const i = this.levelFor(want);
         this.lvl = i; h.startLevel = i; h.loadLevel = i;
         h.startLoad(this.opt.start > 0 ? this.opt.start : -1);
@@ -328,6 +359,13 @@ const Engine = (() => {
         let best = -1; this.levels.forEach((l, i) => { if (l.h <= +this.opt.cap) best = i; });
         if (best >= 0) h.autoLevelCapping = best;
       }
+      // 성능 위주: 처음부터 가장 높은 화질로, 받는 속도 추정으로 낮추지 않음 (자꾸 멈추면 알려 주기만)
+      if (topMode) {
+        const top = this.levelFor(this.topH());
+        this.autoTop = top; this.isAuto = true;
+        h.startLevel = top; h.loadLevel = top;
+        h.startLoad(this.opt.start > 0 ? this.opt.start : -1);
+      }
       if (quick && !this.opt.lowest) {
         // 첫 조각은 360p 이하로 작게 받아 빨리 띄우고, 그다음은 속도에 맞춰 (최대 cap까지)
         let lo = 0; this.levels.forEach((l, i) => { if (l.h <= 360 && l.h >= this.levels[lo].h) lo = i; });
@@ -336,6 +374,11 @@ const Engine = (() => {
       }
     }
     // 높이 want 이하에서 가장 좋은 것 (같은 높이면 fps 높은 것), 없으면 가장 낮은 것
+    // 자동일 때 고를 높이: 그래픽카드가 부드럽게 푸는 가장 높은 화질
+    topH() {
+      const ok = this.levels.filter(l => hwOk(l.codec || 'avc1', l.h));
+      return Math.max(...(ok.length ? ok : this.levels).map(l => l.h));
+    }
     levelFor(want) {
       const L = this.levels; let best = -1;
       L.forEach((l, i) => { if (l.h <= want && (best < 0 || l.h > L[best].h || (l.h === L[best].h && (l.fps || 0) > (L[best].fps || 0)))) best = i; });
@@ -354,16 +397,12 @@ const Engine = (() => {
       if (playing) v.play().catch(() => { });
       this.opt.onLevel && this.opt.onLevel();
     }
-    // 자동 화질에서 자꾸 멈추면 한 단계 낮춰 새로 붙임
+    // 자꾸 멈추면: 화질은 그대로 두고(성능 위주, 낮추는 건 사용자가) 한 번 알려 줌
     stalled() {
-      if (this.forcedH > 0 || this.busy) return;
       const now = Date.now(); this.stalls = (this.stalls || []).filter(t => now - t < 30000); this.stalls.push(now);
-      if (this.stalls.length < 3) return;
-      const cur = this.levels[this.lvl]; if (!cur) return;
-      const lower = this.levels.filter(l => l.h < cur.h).reduce((a, l) => (!a || l.h > a.h ? l : a), null);
-      if (!lower) return;
-      this.stalls = []; this.autoH = lower.h; this.busy = true;
-      this.reload().finally(() => { this.busy = false; });
+      if (this.stalls.length < 3 || this.stallTold) return;
+      this.stallTold = true;
+      this.opt.onStall && this.opt.onStall();
     }
     // 그래도 크기가 바뀌면 영상 층을 한 번 새로 그리게 함
     watchResize() {
@@ -379,14 +418,17 @@ const Engine = (() => {
     setLevel(i) {
       if (this.native) return this.nSetLevel(i);
       if (!this.hls) return;
-      if (!this.lock) { this.hls.currentLevel = i; return; }
+      if (!this.lock) {
+        if (i < 0 && this.autoTop >= 0) { this.isAuto = true; this.hls.loadLevel = this.autoTop; return; } // 자동 = 가장 높은 화질
+        this.isAuto = i < 0; this.hls.currentLevel = i; return;
+      }
       const want = i >= 0 && this.levels[i] ? this.levels[i].h : 0;
       if (i >= 0 && i === this.lvl) { this.forcedH = want; return; }
       if (i < 0 && !(this.forcedH > 0)) return;
       this.forcedH = want; this.stalls = [];
       return this.reload();
     }
-    auto() { if (this.native) return !(this.nLvl >= 0); return !this.hls || (this.lock ? !(this.forcedH > 0) : this.hls.autoLevelEnabled); }
+    auto() { if (this.native) return !(this.nLvl >= 0); return !this.hls || (this.lock ? !(this.forcedH > 0) : (this.isAuto !== undefined ? this.isAuto : this.hls.autoLevelEnabled)); }
     current() {
       if (this.native) { // 아이폰 재생기: 지금 화면 높이에 가장 가까운 화질
         if (this.nLvl >= 0) return this.levels[this.nLvl] || null;
@@ -396,8 +438,36 @@ const Engine = (() => {
       if (!this.hls) return null; const i = this.hls.currentLevel >= 0 ? this.hls.currentLevel : this.hls.loadLevel; return this.levels[i] || null; }
     get duration() { return this.video.duration; }
     destroy() {
+      if (this.tvn) { this.tvn = false; this.native = false; if (this._nErr) this.video.removeEventListener('error', this._nErr); TVNV.detach(); return; }
       if (this.hls) this.hls.destroy(); this.hls = null;
       if (this.native) { this.native = false; const v = this.video; if (this._nErr) v.removeEventListener('error', this._nErr); v.removeAttribute('src'); try { v.load(); } catch (e) { } }
+    }
+    // TV: 안드로이드 기본 영상 재생기로 HLS 주소를 엶 (영상 칸 뒤에 그림, 화질은 재생기가 알아서)
+    startTVN() {
+      const v = this.video;
+      this.native = true; this.tvn = true; this.levels = []; this.nLvl = -1;
+      this.nReadLevels();
+      TVNV.attach(v);
+      TVNV.load(this.url, this.opt.start, !!this.opt.live, false);
+      return new Promise((res, rej) => {
+        let done = false;
+        const fin = (err) => {
+          if (done) return; done = true;
+          v.removeEventListener('loadedmetadata', ok); v.removeEventListener('error', bad);
+          if (err) {
+            try { navigator.sendBeacon('/api/log', 'TV 재생기 실패: ' + err + ' ' + this.url.slice(0, 120)); } catch (x) { }
+            this.tvn = false; this.native = false; TVNV.detach();
+            return rej(new Error(err));
+          }
+          this._nErr = () => { try { navigator.sendBeacon('/api/log', 'TV 재생기 오류: ' + (TVNV.lastErr || '?')); } catch (x) { } this.onFail('영상을 불러오지 못했습니다 (TV 재생기)'); };
+          v.addEventListener('error', this._nErr);
+          res();
+        };
+        const ok = () => fin(null);
+        const bad = () => fin('TV 재생기 오류 ' + (TVNV.lastErr || ''));
+        v.addEventListener('loadedmetadata', ok); v.addEventListener('error', bad);
+        setTimeout(() => fin(done ? null : '재생목록을 받지 못했습니다'), 20000);
+      });
     }
     // 아이폰 자체 재생기로 HLS 주소를 바로 엶 (화질은 아이폰이 알아서)
     startNative() {
@@ -454,6 +524,13 @@ const Engine = (() => {
     }
     nSetLevel(i) {
       const v = this.video, L = this.levels[i];
+      if (this.tvn) { // TV 재생기: 그 화질만 남긴 재생목록으로 같은 자리에서 다시
+        this.nLvl = L ? i : -1;
+        const u = !L ? this.url : /\/hls\/master\?/.test(this.url) ? this.url + '&h=' + L.h : L.uri;
+        TVNV.load(u, this.opt.live ? 0 : v.currentTime, !!this.opt.live, !v.paused);
+        setTimeout(() => this.opt.onLevel && this.opt.onLevel(), 800);
+        return;
+      }
       this.nLvl = L ? i : -1;
       const t = v.currentTime, playing = !v.paused, live = !!this.opt.live;
       // 화질 하나만 남긴 마스터(/hls/master?...&h=) → 따로 묶인 소리도 같이 나옴. 실시간 등 다른 주소는 그 화질 목록 그대로
@@ -470,5 +547,5 @@ const Engine = (() => {
     kbps() { return 0; }
   }
 
-  return { Dash, HlsEng, Progressive, usable, pick, supported, shortSide, preload: () => loadHls().catch(() => { }) };
+  return { Dash, HlsEng, Progressive, usable, pick, supported, shortSide, hwOk, hwReady, preload: () => loadHls().catch(() => { }) };
 })();

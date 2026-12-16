@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -389,7 +390,9 @@ func hlsAttrMap(line string) map[string]string {
 	return m
 }
 
-func ytxGet(ctx context.Context, u, rng string) ([]byte, error) { return ytxGetUA(ctx, u, rng, visionUA) }
+func ytxGet(ctx context.Context, u, rng string) ([]byte, error) {
+	return ytxGetUA(ctx, u, rng, visionUA)
+}
 
 func ytxGetUA(ctx context.Context, u, rng, ua string) ([]byte, error) {
 	var last error
@@ -614,8 +617,9 @@ func ytxMediaSegs(body string, base *url.URL) (segs []ytxSeg, fmp4 bool, err err
 }
 
 // 곡 하나의 소리를 받아 dst(.m4a)에 저장
-//  1) 안드로이드 VR 클라이언트의 소리 파일(itag 140 AAC) — 파일 하나라 빠르고 안정적
-//  2) 안 되면 visionOS 클라이언트의 HLS 소리 조각
+//  1. 안드로이드 VR 클라이언트의 소리 파일(itag 140 AAC) — 파일 하나라 빠르고 안정적
+//  2. 안 되면 visionOS 클라이언트의 HLS 소리 조각
+//
 // 방금 실패한 곡은 30초 동안 다시 묻지 않음 (화면이 되풀이해 물어 유튜브가 막는 것을 피함)
 var (
 	ytxFailMu sync.Mutex
@@ -755,19 +759,24 @@ func ytxDownloadVR(id, dst string) error {
 	if st := xstr(j, "playabilityStatus", "status"); st != "OK" {
 		return errors.New("재생할 수 없는 영상: " + st + " " + xstr(j, "playabilityStatus", "reason"))
 	}
-	// AAC 소리 고르기: 원래 언어(기본 소리) · 높은 음질(140) 먼저
+	// 소리 고르기: 원래 언어(기본 소리) · 가장 좋은 음질 먼저
+	// 안드로이드: Opus 약 160k(251) → AAC 128k(140). 아이폰은 Opus(webm)를 못 틀어서 AAC만
 	var best map[string]any
 	bestSc := -1
+	lq := cellLowQ()
+	opusOK := runtime.GOOS != "ios" && !lq
 	for _, f := range xarr(j, "streamingData", "adaptiveFormats") {
 		m, _ := f.(map[string]any)
 		mt := xstr(m, "mimeType")
 		u := xstr(m, "url")
-		if !strings.HasPrefix(mt, "audio/mp4") || u == "" || !strings.Contains(mt, "mp4a") {
+		isOpus := strings.HasPrefix(mt, "audio/webm") && strings.Contains(mt, "opus")
+		if u == "" || !(strings.HasPrefix(mt, "audio/mp4") && strings.Contains(mt, "mp4a") || opusOK && isOpus) {
 			continue
 		}
 		sc := 0
-		lq := cellLowQ()
 		switch xstr(m, "itag") {
+		case "251":
+			sc += 45
 		case "140":
 			sc += 30
 		case "139":
@@ -791,8 +800,9 @@ func ytxDownloadVR(id, dst string) error {
 		}
 	}
 	if best == nil {
-		return errors.New("AAC 소리 파일이 없음")
+		return errors.New("소리 파일이 없음")
 	}
+	webm := strings.HasPrefix(xstr(best, "mimeType"), "audio/webm")
 	ytxLQ.Store(id, xstr(best, "itag") == "139") // 절약 음질로 받았는지 (보관할 때 Wi-Fi에서 다시 받기)
 	u := xstr(best, "url")
 	size, _ := strconv.ParseInt(xstr(best, "contentLength"), 10, 64)
@@ -829,6 +839,20 @@ func ytxDownloadVR(id, dst string) error {
 	whole := make([]byte, 0, size)
 	for _, p := range parts {
 		whole = append(whole, p...)
+	}
+	if webm { // Opus: 받은 webm 그대로 (바꿀 것 없음), 예전 m4a가 있으면 지움
+		wdst := strings.TrimSuffix(dst, filepath.Ext(dst)) + ".webm"
+		tmp := wdst + ".part"
+		if err := os.WriteFile(tmp, whole, 0644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, wdst); err != nil {
+			return err
+		}
+		if dst != wdst {
+			os.Remove(dst)
+		}
+		return nil
 	}
 	out, err := hlsToM4A([][]byte{whole}, true)
 	if err != nil {

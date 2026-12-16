@@ -530,3 +530,36 @@
 
   });
 })();
+
+// ---------- 안드로이드 폰·태블릿: 곡 줄은 한 번 누르면 고르기, 한 번 더 누르면 재생 ----------
+// (TV 모드는 리모컨 확인 키로 재생, 아이폰은 그대로)
+(() => {
+  if (!window.MMAndroid || window.MMNative || window.MMiOS) return;
+  const tvOn = () => !!(window.TVNav && TVNav.on);
+  const st = document.createElement('style');
+  st.textContent = `
+    html.android #ol li{position:relative}
+    html.android #ol li.pick{background:var(--panel2);box-shadow:inset 3px 0 0 var(--accent)}
+    html.android #ol li.pick .ac,html.android #ol li.pick .mo{display:flex !important;opacity:1 !important;position:absolute;top:50%;width:36px;height:36px;margin-top:-18px;border-radius:50%;background:#2a2f3b;color:#fff;z-index:2}
+    html.android #ol li.pick .ac{right:8px}
+    html.android #ol li.pick .mo{right:50px}`;
+  document.head.appendChild(st);
+  let picked = null, pickT = null, hinted = false;
+  const unpick = () => { if (picked) picked.classList.remove('pick'); picked = null; clearTimeout(pickT); };
+  document.addEventListener('click', (e) => {
+    if (tvOn()) return;
+    const li = e.target.closest && e.target.closest('#ol li');
+    if (!li) { if (!e.target.closest || !e.target.closest('#pmenu')) unpick(); return; }
+    // 줄 안의 버튼·링크(담기·⋯·가수 이름·고르기 번호)는 그대로
+    const sub = e.target.closest('button, .lk, a');
+    if (sub && li.contains(sub)) return;
+    const r = e.target.closest('.r'); if (r && r.onclick) return;
+    if (picked === li) { unpick(); return; } // 두 번째: 원래대로 재생
+    e.stopPropagation(); e.preventDefault();
+    unpick(); picked = li; li.classList.add('pick');
+    pickT = setTimeout(unpick, 8000);
+    if (!hinted) { hinted = true; try { toast('한 번 더 누르면 재생해요 · 오른쪽 ⋯ 메뉴, 담기'); } catch (x) { } }
+  }, true);
+  // 목록을 굴리면 고른 것 풀기 (다른 곡을 누를 때 헷갈리지 않게)
+  document.addEventListener('scroll', (e) => { if (picked && e.target instanceof Node && e.target.contains && e.target.contains(picked) && !tvOn()) unpick(); }, true);
+})();

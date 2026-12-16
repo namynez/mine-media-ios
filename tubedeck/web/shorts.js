@@ -212,6 +212,7 @@ const Shorts = {
   // 전체 화면: 쇼츠 카드(영상+위 버튼+제목)를 화면 가득
   toggleFS() {
     const card = this.root && this.root.querySelector('.shCard'); if (!card) return;
+    if (window.TVNav && TVNav.on) { IosFS.toggle(card); return; } // TV: 앱 화면 안에서 꽉 채움
     if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
     else card.requestFullscreen().catch(() => { });
   },

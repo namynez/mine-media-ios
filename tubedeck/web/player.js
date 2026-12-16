@@ -84,10 +84,15 @@ class Player {
     this.meta = meta; this.info = null; this.lv = {}; this.forceDash = false; this.sb = null; this._sbPre = null; this.chapters = []; this.sponsor = []; this.skipped = new Set();
     if (this.netHolding) { this.netHolding = false; clearTimeout(this.netHoldT); this.$('.toastIn').classList.remove('on'); }
     this.loadSeq = (this.loadSeq || 0) + 1; const seq = this.loadSeq;
+    // 재생 정보: 시작에 걸린 시간 (정보 받기 · 첫 화면)
+    this.tm = { t0: performance.now(), info: 0, first: 0 };
+    { const tm = this.tm; const f = () => { if (seq === this.loadSeq && !tm.first) tm.first = performance.now() - tm.t0; }; this.v.addEventListener('loadeddata', f, { once: true }); this.v.addEventListener('playing', f, { once: true }); }
     this.el.classList.add('loading'); this.el.classList.remove('needplay');
     this.hideErr(); this.hideNext(); this.hideEnd();
     const poster = this.$('.poster');
     poster.style.backgroundImage = meta.thumb ? `url("${meta.thumb}")` : '';
+    // 시작 전 화면도 고화질 썸네일로 (있으면 바꿔 끼움)
+    if (meta.id && typeof bigThumb === 'function') { const u = bigThumb(meta); if (u && u !== meta.thumb) { const im = new Image(); im.onload = () => { if (seq === this.loadSeq && im.naturalWidth > 120) poster.style.backgroundImage = `url("${u}")`; }; im.src = u; } }
     poster.classList.remove('off');
     this.$('.ttlBar').textContent = meta.title || '';
     this.$('.chapName').textContent = '';
@@ -106,6 +111,7 @@ class Player {
     clearTimeout(slowTip);
     if (seq !== this.loadSeq) return;
     this.info = info; this.infoAt = Date.now();
+    if (this.tm) this.tm.info = performance.now() - this.tm.t0;
     this.meta.title = this.meta.title || info.title;
     this.chapters = (info.chapters || []).map(c => ({ start: +c.start, end: +c.end, title: c.title }));
     this.el.classList.toggle('isLive', !!info.live);
@@ -152,7 +158,7 @@ class Player {
     const info = this.info, v = this.v;
     if (this._td) this._td(); // 앞 영상 정리가 남아 있으면 먼저
     if (this.eng) { this.eng.destroy(); this.eng = null; }
-    this.cur = null;
+    this.cur = null; this.curAud = null;
     const box = this.el.getBoundingClientRect();
     const tile = this.mode === 'tile';
     const pref = quality || (tile ? 'auto' : S.quality);
@@ -206,7 +212,7 @@ class Player {
         return this.updQualityBadge();
       }
       if (info.live && info.hls) {
-        const e = new Engine.HlsEng(v, info.hls, (m) => this.engFail(m), { live: true, cap: tile && !this.o.noCap ? S.deckQuality : null, onLevel: () => this.updQualityBadge() });
+        const e = new Engine.HlsEng(v, info.hls, (m) => this.engFail(m), { live: true, tvn: this.tvnWant(), cap: tile && !this.o.noCap ? S.deckQuality : null, onLevel: () => this.updQualityBadge(), onStall: () => this.stallTip() });
         this.eng = e; await e.start();
         if (pref !== 'auto') this.pickHlsLevel(pref);
         return this.updQualityBadge();
@@ -215,13 +221,16 @@ class Player {
       // 1순위: HLS — 기다림 없이 바로 시작, 화질 자동 조절
       if (info.hlsMaster && S.codec !== 'av01' && !this.forceDash) {
         const fams = info.hlsFams || {};
-        const need = (box.height || 540) * Math.min(window.devicePixelRatio || 1, 2);
-        const wantH = pref === 'auto' ? need : +pref;
+        // 성능 위주: 자동이면 그래픽카드가 푸는 VP9(유튜브 웹과 같음, 4K까지)를 먼저. 'H.264 우선'이면 H.264(더 높은 화질을 고를 때만 VP9)
+        await Promise.race([Engine.hwReady, new Promise(r => setTimeout(r, 300))]);
+        const wantH = pref === 'auto' ? 99999 : +pref;
         const vp9 = fams.vp09 && Engine.supported('video/mp4; codecs="vp09.00.50.08"');
         let fam = fams.avc1 ? 'avc1' : 'vp09';
-        if (vp9 && S.codec !== 'avc1' && (!fams.avc1 || wantH > fams.avc1 * 1.05)) fam = 'vp09';
+        if (vp9 && S.codec !== 'avc1' && Engine.hwOk('vp09', Math.min(fams.vp09, 1080))) fam = 'vp09';
+        if (vp9 && S.codec === 'avc1' && fams.avc1 && wantH !== 99999 && wantH > fams.avc1 * 1.05) fam = 'vp09';
         if (tile && fams.avc1) fam = 'avc1';
-        const e = new Engine.HlsEng(v, info.hlsMaster + '&fam=' + fam, (m) => this.engFail(m), { start, tile, cap: tile && !this.o.noCap ? S.deckQuality : null, onLevel: () => this.updQualityBadge() });
+        if (fams.vp09 && S.codec !== 'avc1' && window.TVNV && TVNV.can({ tvn: this.tvnWant() })) fam = 'vp09'; // TV 재생기: VP9 먼저 (못 풀면 재생기가 H.264로)
+        const e = new Engine.HlsEng(v, info.hlsMaster + '&fam=' + fam, (m) => this.engFail(m), { start, tile, tvn: this.tvnWant(), cap: tile && !this.o.noCap ? S.deckQuality : null, onLevel: () => this.updQualityBadge(), onStall: () => this.stallTip() });
         this.eng = e; this.fam = fam;
         await e.start();
         if (pref !== 'auto') this.pickHlsLevel(pref);
@@ -241,7 +250,8 @@ class Player {
       const fmt = Engine.pick(list, pref, box.height || 540, cap);
       const aud = (info.audio || [])[0];
       if (!fmt || !aud) throw new Error('지원하는 화질 없음');
-      const e = new Engine.Dash(v, { id: info.id, video: fmt, audio: aud, duration: info.duration, ahead: tile ? 25 : 50, onFail: (m) => this.engFail(m) });
+      this.curAud = aud;
+      const e = new Engine.Dash(v, { id: info.id, video: fmt, audio: aud, duration: info.duration, ahead: tile ? 25 : 120, onFail: (m) => this.engFail(m) });
       this.eng = e; this.cur = fmt;
       if (info.waitMs > 0) this.toastIn('영상 준비 중…', info.waitMs);
       await e.start(start);
@@ -859,11 +869,47 @@ class Player {
     a.appendChild(n);
   }
   hideErr() { const e = this.$('.err'); e.classList.remove('on', 'members'); }
+  // TV 재생기를 쓸지: 설정(영상 보기 화면 전체 / 전체 화면만 / 안 씀)에 따라
+  tvnWant() {
+    if (!this.o.tvn || !window.TVNV || !TVNV.can({ tvn: true })) return false;
+    const m = TVNV.mode();
+    return m === 'all' || (m === 'fs' && !!this.fsOn);
+  }
+  // 전체 화면만 쓰는 설정: 전체 화면으로 키우거나 줄일 때 같은 자리에서 재생기를 바꿈
+  async tvnSwitch() {
+    if (!this.info || !this.o.tvn) return;
+    const want = this.tvnWant(), cur = !!(this.eng && this.eng.tvn);
+    if (want === cur || !this.isHls()) return;
+    const t = this.v.currentTime, playing = !this.v.paused;
+    this.el.classList.add('loading');
+    try { await this.startEngine(t); this.applyGain(); if (playing) this.play(); } catch (e) { }
+  }
+  fsCb(fs) { this.fsOn = fs; this.el.classList.toggle('fs', fs); this.setIcon('.b-fs', fs ? 'fullscreenExit' : 'fullscreen'); if (fs) this.ui(); if (window.TVNV && TVNV.mode() === 'fs') this.tvnSwitch(); }
   toggleFS() {
     // 아이폰: 앱이 가로로 돌려 꽉 채움 (시스템 영상 전체 화면은 TubeDeck 버튼이 안 보여서 쓰지 않음)
-    if (window.TDiOS) return IosFS.toggle(this.el, (fs) => { this.el.classList.toggle('fs', fs); this.setIcon('.b-fs', fs ? 'fullscreenExit' : 'fullscreen'); if (fs) this.ui(); });
+    // 아이폰·안드로이드(TV·폰): 앱 화면 안에서 꽉 채움. 안드로이드 재생기는 앱 화면 뒤에 있어서 웹 전체 화면을 쓸 수 없음
+    if (window.TDiOS || (window.TVNav && TVNav.on) || (window.TDAndroid && window.TVNV && TVNV.mode() !== 'off' && this.o.tvn)) return IosFS.toggle(this.el, (fs) => this.fsCb(fs)); // TV: 앱 화면 안에서 꽉 채움 (안드로이드 웹 전체 화면은 TV 배율과 안 맞음)
     if (document.fullscreenElement) document.exitFullscreen();
     else this.el.requestFullscreen().catch(() => { });
+  }
+  // TV 전체 화면을 안드로이드 기본 영상 재생기로 넘김 (HLS가 있는 일반·실시간 영상만). 넘겼으면 true
+  nativeFS() {
+    try {
+      const A = window.TDAndroid; if (!A || typeof A.nativePlay !== 'function') return false;
+      return false; // (따로 화면을 띄우는 방식은 쓰지 않음: 영상 칸 안 TV 재생기·전체 화면만 설정으로 대신)
+      const i = this.info || {};
+      if (this.mode === 'tile' || (this.cur && (this.cur.offline || this.cur.audio)) || i.local) return false;
+      const abs = (u) => (u && u.startsWith('/') ? location.origin + u : u);
+      let url = '', fb = '';
+      if (i.live && i.hls) url = abs(i.hls);
+      else if (i.hlsMaster) { const f = i.hlsFams || {}, m = abs(i.hlsMaster); url = m + '&fam=' + (f.vp09 ? 'vp09' : 'avc1'); fb = f.vp09 && f.avc1 ? m + '&fam=avc1' : ''; }
+      if (!url) return false;
+      const pos = this.v.currentTime || 0;
+      TVNative.p = this; TVNative.id = (this.meta && this.meta.id) || i.id || '';
+      this.v.pause();
+      if (A.nativePlay(JSON.stringify({ url, fallback: fb, title: (this.meta && this.meta.title) || i.title || '', pos, live: !!i.live }))) return true;
+      TVNative.p = null; return false;
+    } catch (e) { return false; }
   }
   async togglePiP() {
     try {
@@ -908,59 +954,73 @@ class Player {
     this.toastIn(S.audioOnly ? '소리만 듣기 (화면 끔)' : '영상 다시 보기');
   }
   // ---- 음량 평준화: 유튜브가 알려 주는 원래 음량(LUFS)을 -14에 맞춤 ----
+  // 소리 싱크(특히 블루투스) 때문에 영상 소리는 Web Audio를 거치지 않고 브라우저가 바로 내보냄
+  // → 평준화는 영상 볼륨을 곱해서 줄이는 쪽만 (키우는 건 안 함). 화면의 볼륨 값은 사용자가 정한 값 그대로 보임
   applyGain() {
     if (this.mode !== 'main') return;
     const L = this.info && this.info.loudness;
     const db = S.normalize && typeof L === 'number' ? Math.max(-12, Math.min(6, -14 - L)) : 0;
     this.gainDb = db;
-    if (!this.actx) {
-      if (!db) return; // 필요할 때만 오디오 처리 연결
-      if (!this.audioGraph()) return;
-    }
-    if (this.actx.state === 'suspended') this.actx.resume().catch(() => { });
-    this.gain.gain.setTargetAtTime(Math.pow(10, db / 20), this.actx.currentTime, 0.05);
+    if (this.eng && this.eng.tvn) { TVNV.setGain(db); return; } // TV 재생기: 재생기 소리 크기로 (줄이는 쪽만)
+    this.v._gm = Math.min(1, Math.pow(10, db / 20));
+    this.volHook();
+    if (this.v._reVol) this.v._reVol();
   }
-  // 소리 처리 연결: 영상 → 음량 → 리미터 → 스피커 (+ 소리 크기 측정)
-  audioGraph() {
-    if (this.actx) return true;
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      this.actx = new AC();
-      const src = this.actx.createMediaElementSource(this.v);
-      this.gain = this.actx.createGain();
-      const lim = this.actx.createDynamicsCompressor();
-      lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.003; lim.release.value = 0.25;
-      src.connect(this.gain); this.gain.connect(lim); lim.connect(this.actx.destination);
-      this.analyser = this.actx.createAnalyser(); this.analyser.fftSize = 2048;
-      this.gain.connect(this.analyser);
-      this.v.addEventListener('play', () => { clearTimeout(this._idleT); if (this.actx.state === 'suspended') this.actx.resume(); });
-      // 멈춘 동안에는 소리 장치를 놓아 줌 (계속 '무음'이 나가면 블루투스 이어폰이 재생 중으로 알고 ⏯ 에 '멈춤'만 보냄)
-      this.v.addEventListener('pause', () => {
-        clearTimeout(this._idleT);
-        this._idleT = setTimeout(() => { if (this.actx && this.v.paused && this.actx.state === 'running') this.actx.suspend().catch(() => { }); }, 1500);
-      });
-      return true;
-    } catch (e) { console.warn('audio graph', e); this.actx = null; return false; }
+  // 영상의 volume 속성: 읽으면 사용자 볼륨, 실제 소리는 사용자 볼륨 × 평준화 배율
+  volHook() {
+    const v = this.v;
+    const own = Object.getOwnPropertyDescriptor(v, 'volume');
+    if (own) return; // 이미 걸려 있음 (또는 TV 재생기가 맡는 중)
+    const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+    if (!d || !d.get) return;
+    if (!(v._gm > 0)) v._gm = 1;
+    let user = Math.min(1, d.get.call(v) / v._gm);
+    Object.defineProperty(v, 'volume', { configurable: true, enumerable: true,
+      get: () => user,
+      set: (x) => { x = Math.max(0, Math.min(1, +x || 0)); user = x; d.set.call(v, x * v._gm); } });
+    v._reVol = () => { if (Object.getOwnPropertyDescriptor(v, 'volume')) d.set.call(v, user * v._gm); };
   }
   // ---- 소리 없음 감지 ----
   // 몇몇 영상(음악 모음 등)은 빠른 재생 방식(HLS)의 소리가 비어 있음. 화면은 나오는데 6초 넘게 완전히 조용하면
   // 다른 방식(DASH)으로 같은 자리부터 다시 불러오고, 그 영상은 다음에도 처음부터 그 방식으로 틂
+  // 소리를 '복사'(captureStream)해서 엿들음 → 스피커로 나가는 소리 길은 건드리지 않음 (싱크 그대로)
+  tapPeak() {
+    const v = this.v;
+    try {
+      if (!this.tap) {
+        const cs = v.captureStream || v.mozCaptureStream; const AC = window.AudioContext || window.webkitAudioContext;
+        if (!cs || !AC) return -1;
+        const ctx = new AC(), an = ctx.createAnalyser(), mute = ctx.createGain();
+        an.fftSize = 2048; mute.gain.value = 0; an.connect(mute); mute.connect(ctx.destination);
+        this.tap = { ctx, an, ms: cs.call(v), src: null, tid: '', buf: new Float32Array(2048) };
+      }
+      const T = this.tap, tr = T.ms.getAudioTracks()[0];
+      if (!tr) return -1;
+      if (T.tid !== tr.id) { // 영상이 바뀌면 소리 줄도 바뀜
+        if (T.src) try { T.src.disconnect(); } catch (e) { }
+        T.src = T.ctx.createMediaStreamSource(new MediaStream([tr])); T.src.connect(T.an); T.tid = tr.id;
+      }
+      if (T.ctx.state === 'suspended') { T.ctx.resume().catch(() => { }); return -1; }
+      T.an.getFloatTimeDomainData(T.buf);
+      let peak = 0; for (let i = 0; i < T.buf.length; i++) { const a = Math.abs(T.buf[i]); if (a > peak) peak = a; }
+      return peak;
+    } catch (e) { return -1; }
+  }
+  tapRest() { if (this.tap && this.tap.ctx.state === 'running') this.tap.ctx.suspend().catch(() => { }); }
   silenceWatch() {
     clearInterval(this._sw); this._sw = null;
     if (this.mode !== 'main' || !this.isHls() || !this.info || this.info.live || this.forceDash || this.fam === 'audio') return;
-    if (!this.audioGraph() || !this.analyser) return;
-    const an = this.analyser, buf = new Float32Array(an.fftSize);
     let quiet = 0, lastT = -1;
     this._sw = setInterval(() => {
       const v = this.v;
-      if (!this.eng || !this.isHls() || this.forceDash) { clearInterval(this._sw); this._sw = null; return; }
+      if (!this.eng || !this.isHls() || this.forceDash) { clearInterval(this._sw); this._sw = null; this.tapRest(); return; }
       const moving = v.currentTime !== lastT; lastT = v.currentTime;
-      if (v.paused || v.seeking || !moving || v.muted || v.volume === 0 || this.actx.state !== 'running') { quiet = 0; return; }
-      an.getFloatTimeDomainData(buf);
-      let peak = 0; for (let i = 0; i < buf.length; i++) { const a = Math.abs(buf[i]); if (a > peak) peak = a; }
+      if (v.paused || v.seeking || !moving) { quiet = 0; this.tapRest(); return; }
+      const peak = this.eng && this.eng.tvn ? TVNV.peak() : this.tapPeak(); // 안드로이드 재생기는 재생기가 잰 값
+      if (peak < 0) { quiet = 0; return; }
       quiet = peak < 1e-4 ? quiet + 1 : 0;
       if (quiet >= 6) {
-        clearInterval(this._sw); this._sw = null;
+        clearInterval(this._sw); this._sw = null; this.tapRest();
         console.warn('silent audio → dash');
         Player.dashIds.add(this.info.id);
         this.toastIn('소리가 나오지 않아 다른 방식으로 다시 불러와요', 3000);
@@ -1148,6 +1208,55 @@ class Player {
     if (this.menuEl) this.menuEl.remove(); this.menuEl = null; this.menuOpen = false;
     if (was) this.ui(); // 메뉴를 닫으면 잠시 뒤 조작 막대도 사라지게
   }
+  stallTip() { this.toastIn('자꾸 멈춰요. 화질을 낮추면 부드러워질 수 있어요 (설정 › 화질)', 6000); }
+  // 재생 정보 줄들 (웹 유튜브의 '전문가용 통계'처럼)
+  statsLines() {
+    const v = this.v, q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {};
+    const c = this.cur || {}, e = this.eng, i = this.info || {};
+    const dpr = window.devicePixelRatio || 1, r = this.el.getBoundingClientRect();
+    const sec = (ms) => ms > 0 ? (ms / 1000).toFixed(1) + '초' : '-';
+    const CN = { vp09: 'VP9', av01: 'AV1', avc1: 'H.264', hev1: 'HEVC', hvc1: 'HEVC', mp4a: 'AAC', opus: 'Opus' };
+    const cname = (x) => { x = String(x || ''); const k = x.split('.')[0]; return (CN[k] || k) + (x.includes('.') ? ' (' + x + ')' : ''); };
+    let way = '', vfmt = '', vkbps = 0, afmt = '', levels = '';
+    if (e && e.tvn) way = '안드로이드 재생기 (ExoPlayer)';
+    else if (e && e.native) way = '아이폰 재생기 (HLS)';
+    else if (this.isHls()) way = '앱 재생기 · HLS' + (i.live ? ' 실시간' : '') + (this.fam ? ' ' + (CN[this.fam] || this.fam) + ' 계열' : '');
+    else if (c.offline) way = '보관본 (' + c.label + ')';
+    else if (c.compat) way = '앱 재생기 · 호환 단일 파일';
+    else if (e) way = '앱 재생기 · DASH';
+    if (this.isHls() && e) {
+      const cl = e.current(), hl = e.hls && e.hls.levels && cl ? e.hls.levels[cl.id] : null;
+      if (cl) { vfmt = `${cl.w || '?'}x${cl.h}@${Math.round(cl.fps || 0) || '?'} · ${cname((hl && (hl.attrs && hl.attrs.CODECS ? hl.attrs.CODECS.split(',').find(x => !/^mp4a|^opus/.test(x)) : hl.videoCodec)) || cl.codec)}`; vkbps = cl.kbps; }
+      levels = (e.levels || []).map(l => l.h).filter((x, k, a) => a.indexOf(x) === k).sort((a, b) => b - a).join('/');
+      const at = e.hls && e.hls.audioTracks && e.hls.audioTracks[e.hls.audioTrack];
+      const acod = e.hls && e.hls.levels && cl && e.hls.levels[cl.id] && e.hls.levels[cl.id].audioCodec;
+      afmt = (acod ? cname(acod) : 'AAC') + (at ? ' · ' + (at.groupId === '234' ? '약 128kbps' : at.groupId === '233' ? '약 48kbps' : (at.groupId || '')) + (at.name ? ' · ' + at.name : '') : '');
+    } else if (c.mime) {
+      vfmt = `${c.w || '?'}x${c.h || '?'}@${c.fps || '?'} · ${cname((c.mime.match(/codecs="([^"]+)"/) || [])[1] || c.codec)}${c.hdr ? ' · HDR' : ''}`; vkbps = c.kbps || 0;
+      levels = (this.vlist || []).map(f => Engine.shortSide(f)).sort((a, b) => b - a).join('/');
+      const a = this.curAud; if (a) afmt = `${cname((a.mime.match(/codecs="([^"]+)"/) || [])[1])} · ${Math.round(a.kbps || 0)}kbps${a.lang ? ' · ' + a.lang : ''}`;
+    }
+    const hk = (cd) => { const h = Math.min(v.videoHeight, v.videoWidth) || 1080; return Engine.hwOk(cd, h) ? '예' : '아니오'; };
+    const drop = q.totalVideoFrames ? ` (${(100 * (q.droppedVideoFrames || 0) / q.totalVideoFrames).toFixed(1)}%)` : '';
+    const lines = [
+      `영상 ID     ${i.id || ''}${i.live ? ' · 실시간 방송' : ''}`,
+      `재생 방식   ${way}`,
+      `받는 화질   ${vfmt || '-'}${vkbps ? ' · ' + Math.round(vkbps) + 'kbps' : ''}`,
+      `화면 출력   ${v.videoWidth}x${v.videoHeight}`,
+      `영상 칸     ${Math.round(r.width)}x${Math.round(r.height)} ×${+dpr.toFixed(2)} = ${Math.round(r.width * dpr)}x${Math.round(r.height * dpr)}`,
+      `화질 고르기 ${e && e.auto && e.auto() ? '자동 (가장 높은 화질)' : '직접 ' + this.qLabel()}${levels ? ' · 고를 수 있는 화질 ' + levels : ''}`,
+      `코덱 설정   ${({ auto: '자동 (VP9 → AV1 → H.264)', avc1: 'H.264 우선', av01: 'AV1 우선' })[S.codec || 'auto'] || S.codec}`,
+      `하드웨어 해독 VP9 ${hk('vp09')} · AV1 ${hk('av01')} · H.264 ${hk('avc1')} (지금 해상도 기준)`,
+      `소리        ${afmt || '-'}`,
+      `음량        ${Math.round((v.muted ? 0 : v.volume) * 100)}%${S.normalize ? ' · 평준화 ' + ((this.gainDb || 0) > 0 ? '+' + this.gainDb.toFixed(1) + 'dB 필요 (키우기는 안 함: 싱크 우선)' : (this.gainDb || 0).toFixed(1) + 'dB') : ''}`,
+      `소리 길     ${e && e.tvn ? '안드로이드 재생기가 바로 출력' : '브라우저가 바로 출력 (중간 소리 처리 없음)'}`,
+      `버퍼        ${e ? e.bufferedAhead().toFixed(1) : 0}초 앞까지`,
+      `받는 속도   ${e ? Math.round(e.kbps()) : 0} kbps${e && e.hls ? ' · 추정 ' + Math.round(e.hls.bandwidthEstimate / 1000) + ' kbps' : ''}`,
+      `버린 프레임 ${q.droppedVideoFrames || 0} / ${q.totalVideoFrames || 0}${drop}`,
+      `시작 시간   정보 받기 ${sec(this.tm && this.tm.info)} · 첫 화면 ${sec(this.tm && this.tm.first)}`,
+    ];
+    return lines.concat(this.liveStats());
+  }
   toggleStats() {
     const box = this.$('.statsBox'), b = box.querySelector('.stT');
     const x = box.querySelector('.stX');
@@ -1155,17 +1264,7 @@ class Player {
     ['pointerdown', 'touchstart', 'dblclick'].forEach(ev => x.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
     if (box.classList.toggle('on')) {
       const upd = () => {
-        const v = this.v, q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {};
-        const c = this.cur || {};
-        b.textContent = [
-          `영상 ID     ${this.info ? this.info.id : ''}`,
-          `화면        ${v.videoWidth}x${v.videoHeight}`,
-          `형식        ${this.isHls() ? 'HLS ' + (this.fam || '') + ' ' + this.qLabel() + (this.eng.auto() ? ' (자동)' : '') : (c.mime || (c.compat ? '호환 단일 파일' : ''))}`,
-          `소리        ${this.info && this.info.audio && this.info.audio[0] ? this.info.audio[0].mime + ' ' + Math.round(this.info.audio[0].kbps) + 'kbps' : ''}`,
-          `버퍼        ${this.eng ? this.eng.bufferedAhead().toFixed(1) : 0}초`,
-          `받는 속도   ${this.eng ? Math.round(this.eng.kbps()) : 0} kbps`,
-          `버린 프레임 ${q.droppedVideoFrames || 0} / ${q.totalVideoFrames || 0}`,
-        ].concat(this.liveStats()).join('\n');
+        try { b.textContent = this.statsLines().join('\n'); } catch (e) { b.textContent = '재생 정보를 읽지 못했어요: ' + e.message; }
         this.fitStats();
       };
       upd(); this.statsTimer = setInterval(upd, 1000);
@@ -1195,7 +1294,7 @@ class Player {
     items = (items || []).slice(0, 12);
     o.innerHTML = `<button class="btn sm white eRe">${ic('replay', 'sm')}다시 보기</button>
       <div class="eWrap"><div class="eRow hscroll">${items.map((it, i) => `<div class="eCard" data-i="${i}">
-        <div class="eTh"><img src="${esc(it.thumb || hq(it.id))}" loading="lazy" alt="">${it.duration ? `<span class="eDur">${esc(it.duration)}</span>` : ''}</div>
+        <div class="eTh">${typeof thumbImg === 'function' ? thumbImg(it, 'alt=""') : `<img src="${esc(it.thumb || '')}" loading="lazy" alt="">`}${it.duration ? `<span class="eDur">${esc(it.duration)}</span>` : ''}</div>
         <div class="eT">${esc(it.title || '')}</div><div class="eS">${esc([it.channel, it.views].filter(Boolean).join(' • '))}</div></div>`).join('')}</div></div>`;
     const row = o.querySelector('.eRow');
     o.querySelector('.eRe').onclick = (e) => { e.stopPropagation(); this.hideEnd(); const sb = this.$('.statsBox'); if (sb.classList.contains('on')) this.toggleStats(); this.seek(0); this.play(); };
@@ -1256,3 +1355,27 @@ Player.dashIds = (() => {
   const save = () => { try { localStorage.setItem('td.dashIds', JSON.stringify([...set].slice(-300))); } catch (e) { } };
   return { has: id => set.has(id), add: id => { set.delete(id); set.add(id); save(); }, delete: id => { set.delete(id); save(); } };
 })();
+
+// ---------- TV: 안드로이드 기본 영상 재생기에서 돌아옴 ----------
+const TVNative = { p: null, id: '', again: 0, lastId: '' };
+window.tdNativeDone = (r) => {
+  const p = TVNative.p; TVNative.p = null; if (!p || !r) return;
+  if (r.error) { // 그 재생기로 못 틀면 앱 화면 안에서 꽉 채워 이어서
+    toast('안드로이드 재생기로 열지 못해서 앱 재생기로 볼게요');
+    IosFS.toggle(p.el, (fs) => p.fsCb(fs)); p.v.play().catch(() => { });
+    return;
+  }
+  if (r.ended) { // 영상이 끝남: 앱에서 끝난 것으로 → 다음 영상이 열리면 다시 TV 재생기로
+    TVNative.again = Date.now(); TVNative.lastId = TVNative.id;
+    try { p.seek(Math.max(0, p.duration() - 0.3)); p.v.play().catch(() => { }); } catch (e) { }
+    return;
+  }
+  if (r.pos >= 0 && !(p.info && p.info.live)) p.seek(r.pos);
+  if (r.playing) p.v.play().catch(() => { });
+};
+document.addEventListener('playing', (e) => {
+  if (!TVNative.again || Date.now() - TVNative.again > 90000) return;
+  const P = typeof Watch !== 'undefined' && Watch.player; if (!P || e.target !== P.v) return;
+  const id = (P.meta && P.meta.id) || (P.info && P.info.id); if (!id || id === TVNative.lastId) return;
+  TVNative.again = 0; setTimeout(() => P.toggleFS(), 500);
+}, true);

@@ -18,8 +18,8 @@ import (
 // → 재생 중 끊김(버퍼링)이 없고, 구간 이동이 항상 되며, 다음 곡을 미리 받아 두면 바로 재생됩니다.
 
 const (
-	audioFormat   = "ba[ext=m4a]/ba[acodec^=mp4a]/ba"
-	audioCacheMax = 600 << 20 // 임시 저장 최대 600MB (넘으면 오래된 것부터 삭제)
+	audioFormat   = "141/251/ba[acodec=opus]/ba[ext=m4a]/ba" // 최고 음질 먼저: AAC 256(프리미엄 회원에게만 나옴) → Opus 약 160k → AAC 128k
+	audioCacheMax = 600 << 20                                // 임시 저장 최대 600MB (넘으면 오래된 것부터 삭제)
 )
 
 var (
@@ -95,6 +95,9 @@ func downloadAudio(id string) (string, error) {
 		if err := safeRun("소리 받기 "+id, func() error { return ytxDownloadAudio(id, p) }); err != nil {
 			logf("오디오 받기 실패 %s: %v", id, err)
 			return "", fmt.Errorf("오디오 받기 실패: %v", err)
+		}
+		if fp := findAudioFile(id); fp != "" { // Opus면 .webm 으로 받음
+			p = fp
 		}
 		st, _ := os.Stat(p)
 		if lq, _ := ytxLQ.LoadAndDelete(id); lq == true { // 절약 음질로 받은 파일 표시 (Wi-Fi에서 보관할 때 다시 받음)
