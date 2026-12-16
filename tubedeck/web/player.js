@@ -455,14 +455,11 @@ class Player {
   liveStats() {
     if (!this.info || !this.info.live) return [];
     const d = this.duration(), L = this.lv || {}, seg = this.liveSeg(), base = this.liveBase(seg);
-    const kind = seg <= 1.5 ? '아주 짧게' : seg <= 2.5 ? '짧게' : '보통';
-    const mode = { auto: '자동', stable: '안정 우선', close: '최대한 가깝게' }[S.liveMode || 'auto'];
-    const st = L.behind ? '되감아 보는 중' : L.rate ? `따라잡는 중 ${this.v.playbackRate}배` : S.liveCatch === false ? '따라잡기 꺼짐' : '맞춰 가는 중';
+    const st = L.behind ? 'rewound' : L.rate ? `catching up ${this.v.playbackRate}x` : S.liveCatch === false ? 'catch-up off' : 'in sync';
     return [
-      `실시간 지연 ${d ? (d - this.v.currentTime).toFixed(1) : '-'}초`,
-      `방송 지연   ${kind} · 조각 ${seg}초`,
-      `목표 거리   ${(base + (L.extra || 0)).toFixed(0)}초 · ${mode}${L.extra ? ` +${L.extra}초` : ''}`,
-      `상태        ${st}`,
+      `Live delay  ${d ? (d - this.v.currentTime).toFixed(1) : '-'} s · target ${(base + (L.extra || 0)).toFixed(0)} s`,
+      `Segment     ${seg} s`,
+      `Live state  ${st}`,
     ];
   }
   bufAhead() { const v = this.v, b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + 0.3 && b.end(i) > v.currentTime) return b.end(i) - v.currentTime; return 0; }
@@ -1258,49 +1255,43 @@ class Player {
   }
   stallTip() { this.toastIn('자꾸 멈춰요. 화질을 낮추면 부드러워질 수 있어요 (설정 › 화질)', 6000); }
   // 재생 정보 줄들 (웹 유튜브의 '전문가용 통계'처럼)
+  // 재생 정보: 지금 실제로 쓰고 있는 것만, 영어 이름으로 (고를 수 있는 목록·설정 설명은 빼고)
   statsLines() {
     const v = this.v, q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {};
     const c = this.cur || {}, e = this.eng, i = this.info || {};
     const dpr = window.devicePixelRatio || 1, r = this.el.getBoundingClientRect();
-    const sec = (ms) => ms > 0 ? (ms / 1000).toFixed(1) + '초' : '-';
-    const CN = { vp09: 'VP9', av01: 'AV1', avc1: 'H.264', hev1: 'HEVC', hvc1: 'HEVC', mp4a: 'AAC', opus: 'Opus' };
-    const cname = (x) => { x = String(x || ''); const k = x.split('.')[0]; return (CN[k] || k) + (x.includes('.') ? ' (' + x + ')' : ''); };
-    let way = '', vfmt = '', vkbps = 0, afmt = '', levels = '';
-    if (e && e.tvn) way = '안드로이드 재생기';
-    else if (e && e.native) way = '아이폰 재생기';
-    else if (this.isHls()) way = '앱 재생기 · HLS' + (this.fam ? ' ' + (CN[this.fam] || this.fam) : '');
-    else if (c.offline) way = '보관본 (' + c.label + ')';
-    else if (c.compat) way = '앱 재생기 · 단일 파일';
-    else if (e) way = '앱 재생기 · DASH';
+    const sec = (ms) => ms > 0 ? (ms / 1000).toFixed(2) + ' s' : '-';
+    let player = '', vfmt = '', vkbps = 0, afmt = '';
+    if (e && e.tvn) player = 'ExoPlayer · HLS';
+    else if (e && e.native) player = 'AVPlayer · HLS';
+    else if (this.isHls()) player = 'hls.js';
+    else if (c.offline) player = 'Offline file';
+    else if (c.compat) player = 'Progressive';
+    else if (e) player = 'DASH (MSE)';
     if (this.isHls() && e) {
       const cl = e.current(), hl = e.hls && e.hls.levels && cl ? e.hls.levels[cl.id] : null;
-      if (cl) { vfmt = `${cl.w || '?'}x${cl.h}@${Math.round(cl.fps || 0) || '?'} · ${cname((hl && (hl.attrs && hl.attrs.CODECS ? hl.attrs.CODECS.split(',').find(x => !/^mp4a|^opus/.test(x)) : hl.videoCodec)) || cl.codec)}`; vkbps = cl.kbps; }
-      levels = (e.levels || []).map(l => l.h).filter((x, k, a) => a.indexOf(x) === k).sort((a, b) => b - a).join('/');
+      if (cl) { vfmt = `${cl.w || '?'}x${cl.h}@${Math.round(cl.fps || 0) || '?'} · ${(hl && (hl.attrs && hl.attrs.CODECS ? hl.attrs.CODECS.split(',').find(x => !/^mp4a|^opus/.test(x)) : hl.videoCodec)) || cl.codec || '?'}`; vkbps = cl.kbps; }
       const at = e.hls && e.hls.audioTracks && e.hls.audioTracks[e.hls.audioTrack];
-      const acod = e.hls && e.hls.levels && cl && e.hls.levels[cl.id] && e.hls.levels[cl.id].audioCodec;
-      afmt = (acod ? cname(acod) : 'AAC') + (at ? ' · ' + (at.groupId === '234' ? '약 128kbps' : at.groupId === '233' ? '약 48kbps' : (at.groupId || '')) + (at.name ? ' · ' + at.name : '') : '');
+      const acod = hl && hl.audioCodec;
+      afmt = (acod || 'mp4a') + (at && (at.groupId === '234' || at.groupId === '233') ? ' · ' + (at.groupId === '234' ? 128 : 48) + ' kbps' : '');
     } else if (c.mime) {
-      vfmt = `${c.w || '?'}x${c.h || '?'}@${c.fps || '?'} · ${cname((c.mime.match(/codecs="([^"]+)"/) || [])[1] || c.codec)}${c.hdr ? ' · HDR' : ''}`; vkbps = c.kbps || 0;
-      levels = (this.vlist || []).map(f => Engine.shortSide(f)).sort((a, b) => b - a).join('/');
-      const a = this.curAud; if (a) afmt = `${cname((a.mime.match(/codecs="([^"]+)"/) || [])[1])} · ${Math.round(a.kbps || 0)}kbps${a.lang ? ' · ' + a.lang : ''}`;
+      vfmt = `${c.w || '?'}x${c.h || '?'}@${c.fps || '?'} · ${(c.mime.match(/codecs="([^"]+)"/) || [])[1] || c.codec || '?'}${c.hdr ? ' · HDR' : ''}`; vkbps = c.kbps || 0;
+      const au = this.curAud; if (au) afmt = `${(au.mime.match(/codecs="([^"]+)"/) || [])[1] || '?'} · ${Math.round(au.kbps || 0)} kbps${au.lang ? ' · ' + au.lang : ''}`;
     }
-    const hk = (cd) => { const h = Math.min(v.videoHeight, v.videoWidth) || 1080; return Engine.hwOk(cd, h) ? '예' : '아니오'; };
     const drop = q.totalVideoFrames ? ` (${(100 * (q.droppedVideoFrames || 0) / q.totalVideoFrames).toFixed(1)}%)` : '';
+    const gdb = this.gainDb || 0;
     const lines = [
-      `영상 ID     ${i.id || ''}${i.live ? ' · 실시간' : ''}`,
-      `재생 방식   ${way}`,
-      `받는 화질   ${vfmt || '-'}${vkbps ? ' · ' + Math.round(vkbps) + 'kbps' : ''}`,
-      `화면 출력   ${v.videoWidth}x${v.videoHeight}`,
-      `영상 칸     ${Math.round(r.width * dpr)}x${Math.round(r.height * dpr)}`,
-      `화질        ${e && e.auto && e.auto() ? '자동' : this.qLabel()}${levels ? ' · ' + levels : ''}`,
-      `코덱 설정   ${({ auto: '자동', avc1: 'H.264 우선', av01: 'AV1 우선' })[S.codec || 'auto'] || S.codec}`,
-      `하드웨어    VP9 ${hk('vp09')} · AV1 ${hk('av01')} · H.264 ${hk('avc1')}`,
-      `소리        ${afmt || '-'}`,
-      `음량        ${Math.round((v.muted ? 0 : v.volume) * 100)}%${S.normalize ? ' · 평준화 ' + ((this.gainDb || 0) > 0 ? '+' : '') + (this.gainDb || 0).toFixed(1) + 'dB' : ''}`,
-      `버퍼        ${e ? e.bufferedAhead().toFixed(1) : 0}초`,
-      `받는 속도   ${e ? Math.round(e.kbps()) : 0} kbps${e && e.hls ? ' · 추정 ' + Math.round(e.hls.bandwidthEstimate / 1000) + ' kbps' : ''}`,
-      `버린 프레임 ${q.droppedVideoFrames || 0} / ${q.totalVideoFrames || 0}${drop}`,
-      `시작 시간   정보 ${sec(this.tm && this.tm.info)} · 첫 화면 ${sec(this.tm && this.tm.first)}`,
+      `Video ID    ${i.id || ''}${i.live ? ' · live' : ''}`,
+      `Player      ${player || '-'}`,
+      `Video       ${vfmt || '-'}${vkbps ? ' · ' + Math.round(vkbps) + ' kbps' : ''}`,
+      `Audio       ${afmt || '-'}`,
+      `Output      ${v.videoWidth}x${v.videoHeight}`,
+      `Viewport    ${Math.round(r.width * dpr)}x${Math.round(r.height * dpr)}`,
+      `Volume      ${Math.round((v.muted ? 0 : v.volume) * 100)}%${S.normalize ? ` · norm ${gdb > 0 ? '+' : ''}${gdb.toFixed(1)} dB` : ''}`,
+      `Buffer      ${e ? e.bufferedAhead().toFixed(1) : 0} s`,
+      `Speed       ${e ? Math.round(e.kbps()) : 0} kbps${e && e.hls ? ' · est ' + Math.round(e.hls.bandwidthEstimate / 1000) + ' kbps' : ''}`,
+      `Dropped     ${q.droppedVideoFrames || 0} / ${q.totalVideoFrames || 0}${drop}`,
+      `Startup     info ${sec(this.tm && this.tm.info)} · first frame ${sec(this.tm && this.tm.first)}`,
     ];
     return lines.concat(this.liveStats());
   }
@@ -1311,7 +1302,7 @@ class Player {
     ['pointerdown', 'touchstart', 'dblclick'].forEach(ev => x.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
     if (box.classList.toggle('on')) {
       const upd = () => {
-        try { b.textContent = this.statsLines().join('\n'); } catch (e) { b.textContent = '재생 정보를 읽지 못했어요: ' + e.message; }
+        try { b.textContent = this.statsLines().join('\n'); } catch (e) { b.textContent = 'Stats error: ' + e.message; }
         this.fitStats();
       };
       upd(); this.statsTimer = setInterval(upd, 1000);
