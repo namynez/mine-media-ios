@@ -512,6 +512,11 @@ final class Voice {
                     DispatchQueue.global(qos: .utility).async { // 곡 전체 음량 모양 (잠금 화면 카드)
                         let env = Voice.envelope(dst)
                         DispatchQueue.main.async {
+                            // Opus(CAF)를 풀었는데 처음부터 끝까지 소리가 0이면 아이폰이 이 형식을 제대로 못 푼 것 → 화면이 이 곡만 AAC로 다시 받음
+                            if self.url == u, dst.pathExtension.lowercased() == "caf", let env, env.allSatisfy({ $0 == 8 }) {
+                                self.owner.emit(self.i, "error", ["code": 4, "msg": "Opus 소리를 풀지 못했어요"])
+                                return
+                            }
                             guard self.url == u, let env else { return }
                             self.envelope = env
                             if self.owner.lead == self.i { LiveCard.shared.setWave(env) }
@@ -521,8 +526,12 @@ final class Voice {
                     let cur = self.player.outputFormat(forBus: 0), nf = f.processingFormat
                     if cur.sampleRate != nf.sampleRate || cur.channelCount != nf.channelCount { // 형식이 같으면 다시 잇지 않음 (잇는 순간 잡음이 날 수 있어)
                         self.fadeTok += 1; self.player.stop()
+                        // 재생기→음량 보정만 새 형식(Opus는 48kHz)으로 잇고 음량 보정→섞개는 예전 형식(유튜브 AAC는 44.1kHz)으로 남으면
+                        // 음량 보정(EQ) 앞뒤 형식이 달라짐 (Opus가 재생은 되는데 소리가 안 나던 것의 유력한 원인) → 둘 다 새 형식으로, 섞개가 출력 형식으로 바꿈
                         self.owner.engine.disconnectNodeOutput(self.player)
+                        self.owner.engine.disconnectNodeOutput(self.gain)
                         self.owner.engine.connect(self.player, to: self.gain, format: nf)
+                        self.owner.engine.connect(self.gain, to: self.owner.submix, fromBus: 0, toBus: AVAudioNodeBus(self.i), format: nf)
                     }
                     self.owner.emit(self.i, "loadedmetadata", ["dur": self.duration, "buf": self.duration, "t": self.pausedAt])
                     if self.wantPlay { self.startAt(self.pausedAt) }
