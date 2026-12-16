@@ -271,6 +271,7 @@
         const sec = box.querySelectorAll('.stSec')[1] || box.querySelector('.stSec');
         const rows = document.createElement('div');
         rows.innerHTML = `<div class="setRow"><div class="sl2"><b>다른 기기와 동기화 (PC·폰)</b><span>내 리스트·만든 리스트를 맞추고 ‘내 음악’ 파일을 주고받아요. 상대 기기에서 [기다리기]를 누른 뒤 여기서 <b>[연결]</b>로 그 기기를 고르고 코드를 넣거나 QR을 찍어요. 이 폰이 기다리려면 <b>[기다리기]</b>.</span></div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="bt" id="sPhWait">기다리기</button><button class="bt pri" id="sPhSync">연결</button></div></div>
+          <div class="setRow"><div class="sl2"><b>임시 저장</b><span id="sTmpUse">차트·검색으로 들은 곡을 잠깐 받아 둔 것. 지우면 듣던 곡은 멈추고, 내 리스트에 보관한 곡은 남겨요.</span></div><button class="bt" id="sTmpClr">비우기</button></div>
           <div class="setRow"><div class="sl2"><b>모바일 데이터 절약</b><span>켜면 아래 설정대로 모바일 데이터를 아껴요. 끄면(기본) 모바일 데이터에서도 Wi-Fi처럼 제한 없이 가장 빠르게 동작해요. Wi-Fi에서는 늘 제한 없이. ${cfg.net === 'cell' ? '<span style="color:var(--warn);font-weight:700">지금 모바일 데이터</span>' : cfg.net === 'wifi' ? '지금 Wi-Fi' : ''}<br>이 앱이 모바일 데이터로 받은 양: 오늘 <span style="color:var(--text);font-weight:700">${mb(cfg.use && cfg.use.day)}</span> · 이번 달 <span style="color:var(--text);font-weight:700">${mb(cfg.use && cfg.use.month)}</span> (앨범 이미지 제외)</span></div><label class="sw"><input type="checkbox" id="sCellSaver"${cfg.cellSaver ? ' checked' : ''}><span></span></label></div>
           <div class="mdSub" style="margin:0 0 4px 6px;padding-left:12px;border-left:2px solid var(--line)"${cfg.cellSaver ? '' : ' hidden'}>
           <div class="setRow"><div class="sl2"><b>절약 음질</b><span>약 48kbps로 받아 데이터를 1/3쯤만 써요 (1분에 약 0.4MB, 보통은 약 1MB). 음질은 조금 낮아져요. 이렇게 받은 리스트 보관 곡은 Wi-Fi에서 원래 음질로 다시 받아요.</span></div><label class="sw"><input type="checkbox" id="sCellLowQ"${cfg.cellLowQ ? ' checked' : ''}><span></span></label></div>
@@ -284,6 +285,9 @@
         const ref = sec.firstChild; while (rows.firstChild) sec.insertBefore(rows.firstChild, ref); // 적은 순서대로 맨 위에
         if (window.TVNav && window.MMAndroid) { const tr = TVNav.row('sl2'); if (tr) sec.insertBefore(tr, sec.firstChild); }
         box.querySelector('#sPhSync').onclick = () => PhSync.open();
+        const tmpUpd = async () => { try { const d = await jget('/api/storage'); const u = box.querySelector('#sTmpUse'); if (u) u.textContent = d.cacheCount + '곡 · ' + fmtSize(d.cacheSize) + ' 사용 중. 지우면 듣던 곡은 멈추고, 내 리스트에 보관한 곡은 남겨요.'; return d; } catch (e) { return null; } };
+        tmpUpd();
+        box.querySelector('#sTmpClr').onclick = async () => { const d = await tmpUpd(); if (d && await clearTempCache(d.cacheCount, d.cacheSize)) tmpUpd(); };
         box.querySelector('#sPhWait').onclick = () => SyncUI.open();
         const setC = (k, v, msg) => { DataCfg[k] = v; jpost('/api/phone/cfg', { [k]: v }).catch(() => { }); if (msg) toast(msg); };
         box.querySelector('#sCellSaver').onchange = (e) => {
