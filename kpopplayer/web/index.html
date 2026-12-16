@@ -37,6 +37,7 @@
   .yt{margin-top:10px;font-size:11.5px;color:#7d8492;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .aq{margin-top:4px;font-size:11.5px;color:#8f97a6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
   .aq:empty{display:none}
+  .aqF{display:none}
   .status{margin-top:6px;font-size:12px;color:var(--sub);min-height:16px;display:flex;align-items:center;gap:7px}
   .status.warn{color:var(--warn)}
   .status .dot{width:12px;height:12px;border:2px solid #3a404c;border-top-color:var(--accent);border-radius:50%;animation:sp .9s linear infinite}
@@ -676,7 +677,7 @@
   <footer>
     <div class="pl-l" title="">
       <div class="mini" id="mini"></div>
-      <div style="min-width:0"><div class="mt" id="mt">-</div><div class="ma" id="ma"></div></div>
+      <div style="min-width:0"><div class="mt" id="mt">-</div><div class="ma" id="ma"></div><div class="aqF" id="aqF"></div></div>
     </div>
     <div class="pl-c">
       <div class="ctrls">
@@ -1415,7 +1416,7 @@ $('bNorm').onclick = () => setNorm(!normOn);
 // 지금 곡의 재생 정보 한 줄: 코덱 · 비트레이트 · 샘플레이트 · 채널 · 저장 위치(크기)
 let aqTok = 0;
 function aqShow(t, res, el){
-  const box = $('aq'); box.textContent = ''; const my = ++aqTok;
+  const box = $('aq'), boxF = $('aqF'); box.textContent = ''; boxF.textContent = ''; const my = ++aqTok;
   if (!res || !res.id) return;
   const go = async () => {
     if (t !== token || my !== aqTok) return;
@@ -1430,7 +1431,7 @@ function aqShow(t, res, el){
     if (d.ch) parts.push(d.ch === 2 ? '스테레오' : d.ch === 1 ? '모노' : d.ch + '채널');
     if (where) parts.push(where + (d.size ? ' ' + (d.size / 1e6).toFixed(1) + 'MB' : ''));
     if (d.lq) parts.push('데이터 절약 음질');
-    box.textContent = parts.join(' · ');
+    box.textContent = boxF.textContent = parts.join(' · ');
   };
   if (el.readyState >= 1) go(); else el.addEventListener('loadedmetadata', go, {once: true});
 }
@@ -2584,7 +2585,7 @@ function markStations(){ document.querySelectorAll('.stc').forEach(c => c.classL
 function destroyHls(){ clearTimeout(radioRetryT); if (hlsR){ try { hlsR.destroy(); } catch(e){} hlsR = null; } }
 function showStation(st){
   $('title').textContent = st.name; $('artist').textContent = st.freq + ' · ' + st.desc;
-  $('album').textContent = ''; $('rank').textContent = '인터넷 라디오 · ' + st.group; $('yt').textContent = ''; aqTok++; $('aq').textContent = '라디오 · 실시간 방송';
+  $('album').textContent = ''; $('rank').textContent = '인터넷 라디오 · ' + st.group; $('yt').textContent = ''; aqTok++; $('aq').textContent = $('aqF').textContent = '라디오 · 실시간 방송';
   $('lbTitle').textContent = st.name; $('lbArtist').textContent = st.freq;
   $('mt').textContent = st.name; $('ma').textContent = '라디오 · ' + st.freq;
   document.title = st.name + ' · 차트플레이어';

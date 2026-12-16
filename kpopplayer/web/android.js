@@ -463,6 +463,7 @@
           html.mmPhone.mmFull #bLyr{position:absolute;right:calc(max(6px, env(safe-area-inset-right)) + 42px);top:6px}
           html.mmPhone.mmFull .pl-l{padding-right:92px!important}
           html.mmPhone.mmFull #bExp svg{transform:rotate(180deg)}
+          html.mmPhone.mmFull .aqF:not(:empty){display:block;margin-top:2px;font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
         }
         /* 작게 · 폭이 넓을 때(태블릿 세로, 폰 가로): 곡 정보 왼쪽 | 조작 버튼 가운데 | ⌃ 오른쪽 (오른쪽으로 쏠리지 않게) */
         @media (orientation:portrait) and (min-width:600px) and (max-width:999px), (orientation:landscape) and (min-width:600px) and (max-height:560px), (orientation:landscape) and (min-width:600px) and (max-width:839px){
