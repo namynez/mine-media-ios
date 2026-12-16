@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // 파일 앞뒤를 조금 읽어 코덱을 알아냄
@@ -154,7 +155,15 @@ func registerAudioInfo(mux *http.ServeMux) {
 			if err != nil {
 				continue
 			}
-			if os.Remove(p) == nil {
+			var rerr error
+			for try := 0; try < 4; try++ { // 방금 멈춘 곡은 Windows에서 잠깐 잠겨 있을 수 있음
+				if rerr = os.Remove(p); rerr == nil || os.IsNotExist(rerr) {
+					rerr = nil
+					break
+				}
+				time.Sleep(400 * time.Millisecond)
+			}
+			if rerr == nil {
 				os.Remove(p + ".lq")
 				n++
 				size += fi.Size()
