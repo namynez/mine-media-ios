@@ -25,7 +25,12 @@ type Settings struct {
 	CacheDir   string `json:"cacheDir,omitempty"`   // 임시 저장 폴더 (비면 기본)
 	KeepDir    string `json:"keepDir,omitempty"`    // 내 리스트 보관 폴더 (비면 기본)
 	CacheMaxMB int    `json:"cacheMaxMB,omitempty"` // 임시 저장 최대 용량
+
+	AudioFmt string `json:"audioFmt,omitempty"` // 유튜브 곡을 받을 형식: opus(기본, 약 160k) | aac(약 128k)
 }
+
+// 유튜브 곡을 AAC로 받을지 (설정 '음원 형식'. 기본은 Opus = 가장 좋은 음질)
+func audioPrefAAC() bool { return getSettings().AudioFmt == "aac" }
 
 var (
 	settingsMu sync.Mutex
@@ -84,9 +89,16 @@ func registerMiniHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("/api/settings", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			var in struct {
-				MiniAuto *bool `json:"miniAuto"`
+				MiniAuto *bool   `json:"miniAuto"`
+				AudioFmt *string `json:"audioFmt"`
 			}
 			json.NewDecoder(r.Body).Decode(&in)
+			if in.AudioFmt != nil && (*in.AudioFmt == "opus" || *in.AudioFmt == "aac") {
+				settingsMu.Lock()
+				settings.AudioFmt = *in.AudioFmt
+				settingsMu.Unlock()
+				saveSettings()
+			}
 			if in.MiniAuto != nil {
 				settingsMu.Lock()
 				settings.MiniAuto = *in.MiniAuto

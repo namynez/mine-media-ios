@@ -51,7 +51,7 @@ func cacheMaxBytes() int64 {
 
 func sameDir(a, b string) bool { return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) }
 
-var audioExts = map[string]bool{".m4a": true, ".webm": true, ".opus": true, ".mp4": true, ".mp3": true, ".ogg": true}
+var audioExts = map[string]bool{".m4a": true, ".webm": true, ".caf": true, ".opus": true, ".mp4": true, ".mp3": true, ".ogg": true}
 
 func isAudioName(n string) bool { return audioExts[strings.ToLower(filepath.Ext(n))] }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -66,6 +67,14 @@ func sniffAudio(p string) (codec string, sr, ch int) {
 			}
 		}
 		return "MP4", 0, 0
+	case len(b) >= 52 && string(b[:4]) == "caff" && string(b[8:12]) == "desc": // CAF (아이폰용 Opus)
+		sr := int(math.Float64frombits(binary.BigEndian.Uint64(b[20:28])))
+		ch := int(binary.BigEndian.Uint32(b[44:48]))
+		name := map[string]string{"opus": "Opus", "aac ": "AAC", "alac": "ALAC", "lpcm": "PCM"}[string(b[28:32])]
+		if name == "" {
+			name = "CAF"
+		}
+		return name, sr, ch
 	case len(b) >= 4 && string(b[:4]) == "fLaC":
 		return "FLAC", 0, 0
 	case len(b) >= 4 && string(b[:4]) == "OggS":
@@ -139,6 +148,11 @@ func registerAudioInfo(mux *http.ServeMux) {
 		}
 		delete(audioJobs, id)
 		audioMu.Unlock()
+		if r.URL.Query().Get("fmt") == "aac" { // 아이폰이 이 곡의 Opus(CAF)를 열지 못함 → 이 곡만 AAC로
+			ytxForceAAC.Store(id, true)
+		} else {
+			ytxForceAAC.Delete(id)
+		}
 		ytxFailMu.Lock()
 		delete(ytxFail, id)
 		ytxFailMu.Unlock()

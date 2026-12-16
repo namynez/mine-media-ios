@@ -722,6 +722,9 @@ const (
 )
 
 // 안드로이드 VR 클라이언트: 소리 파일 주소를 바로 줌 (서명 풀기 필요 없음)
+// 이 곡은 AAC로 받기 (아이폰에서 Opus(CAF)를 열지 못했거나 옮겨 담지 못한 곡)
+var ytxForceAAC sync.Map
+
 func ytxDownloadVR(id, dst string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -760,11 +763,13 @@ func ytxDownloadVR(id, dst string) error {
 		return errors.New("재생할 수 없는 영상: " + st + " " + xstr(j, "playabilityStatus", "reason"))
 	}
 	// 소리 고르기: 원래 언어(기본 소리) · 가장 좋은 음질 먼저
-	// 안드로이드: Opus 약 160k(251) → AAC 128k(140). 아이폰은 Opus(webm)를 못 틀어서 AAC만
+	// 설정 '음원 형식'이 Opus(기본)면 Opus 약 160k(251) → AAC 128k(140), AAC면 AAC만.
+	// 아이폰은 Opus를 WebM 그대로는 못 틀어서 받은 뒤 CAF로 옮겨 담음 (안 되면 그 곡만 AAC로)
 	var best map[string]any
 	bestSc := -1
 	lq := cellLowQ()
-	opusOK := runtime.GOOS != "ios" && !lq
+	_, forceAAC := ytxForceAAC.Load(id)
+	opusOK := !lq && !audioPrefAAC() && !forceAAC
 	for _, f := range xarr(j, "streamingData", "adaptiveFormats") {
 		m, _ := f.(map[string]any)
 		mt := xstr(m, "mimeType")
@@ -840,8 +845,18 @@ func ytxDownloadVR(id, dst string) error {
 	for _, p := range parts {
 		whole = append(whole, p...)
 	}
-	if webm { // Opus: 받은 webm 그대로 (바꿀 것 없음), 예전 m4a가 있으면 지움
+	if webm { // Opus: 받은 webm 그대로 (아이폰은 CAF로 옮겨 담음), 예전 m4a가 있으면 지움
 		wdst := strings.TrimSuffix(dst, filepath.Ext(dst)) + ".webm"
+		if runtime.GOOS == "ios" {
+			c, err := webmOpusToCAF(whole)
+			if err != nil { // 옮겨 담지 못하면 이 곡은 AAC로 다시
+				logf("Opus → CAF 실패 %s: %v · AAC로 다시 받음", id, err)
+				ytxForceAAC.Store(id, true)
+				return ytxDownloadVR(id, dst)
+			}
+			whole = c
+			wdst = strings.TrimSuffix(dst, filepath.Ext(dst)) + ".caf"
+		}
 		tmp := wdst + ".part"
 		if err := os.WriteFile(tmp, whole, 0644); err != nil {
 			return err

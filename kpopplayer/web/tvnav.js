@@ -14,6 +14,7 @@
   const mode = ls('tvMode', 'auto');
   TV.dev = isTVDev;
   TV.on = mode === 'tv' || (mode === 'auto' && isTVDev);
+  try { if (typeof AND.tvOn === 'function') AND.tvOn(TV.on); } catch (e) { } // TV 화면이면 앱을 나갈 때 완전히 끝냄 (재생도 멈춤)
 
   const SIZES = { s: 1280, m: 1100, l: 960 };
   TV.row = (lc) => { // 설정 화면에 넣을 줄 (lc: 앱마다 다른 설명 칸 클래스)
@@ -149,8 +150,11 @@
     }
     return null;
   }
+  const gone = (t) => { if (!t.isConnected) return true; const r = t.getBoundingClientRect(); return !visible(t, r) || r.right <= 0 || r.left >= vw() || r.bottom <= 0 || r.top >= vh() || !candidates(t).length; };
   function scope() {
-    if (trap && (!trap.isConnected || !visible(trap, trap.getBoundingClientRect()))) { // 팝업이 닫힘 → 연 자리로
+    // 팝업이 닫힘 → 연 자리로. 닫힌 옆 메뉴처럼 화면 밖으로 밀려나 있거나 고를 것이 하나도 없어도 닫힌 것
+    // (원인: 옆 메뉴에서 멀티뷰로 가면 메뉴는 밀려나기만 하고 그대로 붙어 있어서, 범위가 계속 그 메뉴로 남아 아무것도 고를 수 없었음)
+    if (trap && gone(trap)) {
       trap = null;
       if (trapOpener && trapOpener.isConnected) { const o = trapOpener; trapOpener = null; mark(o); }
     }
@@ -301,22 +305,31 @@
 
   // ---- 누르기: 확인 = 누르기, 길게 = 메뉴. 새로 뜬 팝업 메뉴가 있으면 그 안으로 ----
   const keyOf = (c) => c.el;
+  // 새로 생긴 것들을 감싼, 떠 있는 상자(position absolute·fixed) = 팝업
+  function popupBox(fresh, opener) {
+    let ca = fresh[0].el;
+    for (const c of fresh) while (ca && !ca.contains(c.el)) ca = ca.parentElement;
+    for (let p = ca; p && p !== document.body; p = p.parentElement) {
+      const s = getComputedStyle(p).position;
+      if ((s === 'absolute' || s === 'fixed') && !(opener && p.contains(opener))) { const br = p.getBoundingClientRect(); return br.width * br.height < vw() * vh() * 0.7 ? p : null; } // 화면 대부분을 덮는 건 새 화면
+      if (opener && p.contains(opener)) break;
+    }
+    return null;
+  }
   function afterAct(opener, before) {
+    const hash0 = location.hash, trap0 = trap, opener0 = trapOpener, inTrap = !!(trap && trap.contains(opener));
     setTimeout(() => {
       const list = candidates(document.body);
       const fresh = list.filter(c => !before.has(keyOf(c)));
       const or = opener.isConnected ? opener.getBoundingClientRect() : null;
-      if (or && or.width > 0 && or.height > 0 && fresh.length) { // 누른 것이 그대로 보일 때만 (화면이 바뀌어 숨은 경우는 팝업이 아님)
-        // 새로 생긴 것들을 감싼, 떠 있는 상자(position absolute·fixed) = 팝업
-        let ca = fresh[0].el;
-        for (const c of fresh) while (ca && !ca.contains(c.el)) ca = ca.parentElement;
-        let box = null;
-        for (let p = ca; p && p !== document.body; p = p.parentElement) {
-          const s = getComputedStyle(p).position;
-          if ((s === 'absolute' || s === 'fixed') && !p.contains(opener)) { const br = p.getBoundingClientRect(); if (br.width * br.height < vw() * vh() * 0.7) box = p; break; } // 화면 대부분을 덮는 건 새 화면
-          if (p.contains(opener)) break;
+      if (location.hash === hash0 && fresh.length) { // 화면(주소)이 그대로일 때만: 다른 화면으로 가면서 바뀐 제목줄 등을 팝업으로 잘못 잡지 않게
+        if (or && or.width > 0 && or.height > 0) { // 누른 것이 그대로 보임 → 새로 뜬 팝업
+          const box = popupBox(fresh, opener);
+          if (box) { trap = box; trapOpener = opener; const f = first(fresh); if (f) mark(f.el); return; }
+        } else if (inTrap && (!opener.isConnected || gone(trap0))) { // 팝업 안 항목을 눌렀더니 그 팝업이 다음 단계 팝업으로 바뀜 (설정 메뉴 → 자막 고르기 등)
+          const box = popupBox(fresh, null);
+          if (box) { trap = box; trapOpener = opener0; const f = first(fresh); if (f) mark(f.el); return; }
         }
-        if (box) { trap = box; trapOpener = opener; const f = first(fresh); if (f) mark(f.el); return; }
       }
       const sc = scope();
       if (!alive(cur, sc)) { const f = first(candidates(sc), true); if (f) mark(f.el); } // 화면이 바뀜 → 새 화면의 첫 항목
@@ -347,6 +360,14 @@
     afterAct(el, before);
   }
 
+  // 진단: 방향키를 눌렀는데 테두리가 안 보일 때 범위·고른 것·후보 수 (엔진 기록으로, 처음 40번)
+  let tvdN = 0;
+  const dn = (el) => el ? el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '') : '-';
+  function tvdiag(tag) {
+    if (tvdN++ > 40) return;
+    try { const sc = scope(); navigator.sendBeacon('/api/log', 'tv ' + tag + ' scope=' + dn(sc) + ' trap=' + dn(trap) + ' cur=' + dn(cur) + (cur ? (cur.isConnected ? '' : '(떨어짐)') + (cur.classList.contains('tvf') ? '' : '(테두리없음)') : '') + ' fs=' + dn(fsEl()) + ' n=' + candidates(sc).length + (cur ? ' r=' + [...Object.values(cur.getBoundingClientRect().toJSON())].slice(0, 4).map(Math.round).join(',') + ' op=' + getComputedStyle(cur).opacity + '/' + (cur.closest('.ctrl,.bar,.ctl') ? getComputedStyle(cur.closest('.ctrl,.bar,.ctl')).opacity : '-') + ' pl=' + (cur.closest('.pl') ? cur.closest('.pl').className : '-') : '') + ' act=' + dn(document.activeElement) + ' #' + location.hash); } catch (e) { try { navigator.sendBeacon('/api/log', 'tv diag 실패 ' + e); } catch (x) { } }
+  }
+  TV.diag = tvdiag;
   const KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
   let longT = null, longDone = false, downEl = null;
   const held = {}; // 누르고 있는 방향키
@@ -379,7 +400,8 @@
       if (held[e.key] === 'out') return; // 이미 목록 밖으로 나감: 손을 뗄 때까지 그대로
       if (e.repeat || held[e.key]) { if (move(dir, true)) { held[e.key] = 'out'; return; } }
       held[e.key] = true;
-      move(dir);
+      try { move(dir); } catch (x) { try { navigator.sendBeacon('/api/log', 'tv move 오류 ' + x + ' ' + (x.stack || '').split('\n').slice(1, 4).join(' | ')); } catch (y) { } }
+      if (!cur || !cur.isConnected || !cur.classList.contains('tvf')) tvdiag(dir); // 테두리가 안 보이는 경우만 기록
       return;
     }
     if (e.key === 'Enter' || e.key === 'NumpadEnter') {
@@ -398,6 +420,7 @@
         else { try { AND.showIme && AND.showIme(); } catch (x) { } }
         return;
       }
+      if (!cur.classList.contains('tvf')) { mark(cur); return; } // 테두리가 풀려 안 보이던 것: 먼저 보이게만 (보이지 않는 버튼이 눌리지 않게)
       downEl = cur; longDone = false;
       clearTimeout(longT);
       longT = setTimeout(() => { if (downEl && downEl.isConnected) { longDone = true; longPress(downEl); } }, 600);

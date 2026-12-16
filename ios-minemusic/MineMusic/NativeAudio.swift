@@ -539,10 +539,11 @@ final class Voice {
     static func ext(_ r: URLResponse?) -> String {
         let m = (r?.mimeType ?? "").lowercased()
         let map = ["audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac", "audio/x-flac": "flac", "audio/wav": "wav", "audio/x-wav": "wav",
-                   "audio/aac": "aac", "audio/ogg": "ogg", "audio/opus": "ogg", "audio/aiff": "aif", "audio/x-aiff": "aif"]
+                   "audio/aac": "aac", "audio/ogg": "ogg", "audio/opus": "ogg", "audio/aiff": "aif", "audio/x-aiff": "aif",
+                   "audio/x-caf": "caf"] // caf: 유튜브 Opus를 엔진이 CAF로 옮겨 담은 것
         if let e = map[m] { return e }
         let e = ((r?.url?.path ?? "") as NSString).pathExtension.lowercased()
-        return ["mp3", "flac", "wav", "aac", "ogg", "oga", "opus", "aif", "aiff", "m4b"].contains(e) ? e : "m4a"
+        return ["mp3", "flac", "wav", "aac", "ogg", "oga", "opus", "aif", "aiff", "m4b", "caf"].contains(e) ? e : "m4a"
     }
 
     private func schedule(from t: Double) {
