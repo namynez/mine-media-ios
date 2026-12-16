@@ -230,7 +230,7 @@ class Player {
         if (vp9 && S.codec !== 'avc1' && Engine.hwOk('vp09', Math.min(fams.vp09, 1080))) fam = 'vp09';
         if (vp9 && S.codec === 'avc1' && fams.avc1 && wantH !== 99999 && wantH > fams.avc1 * 1.05) fam = 'vp09';
         if (tile && fams.avc1) fam = 'avc1';
-        if (fams.vp09 && S.codec !== 'avc1' && window.TVNV && TVNV.can({ tvn: this.tvnWant() })) fam = 'vp09'; // TV 재생기: VP9 먼저 (못 풀면 재생기가 H.264로)
+        if (fams.vp09 && S.codec !== 'avc1' && window.TVNV && TVNV.can({ tvn: this.tvnWant() })) fam = 'vp09'; // 안드로이드 재생기: VP9 먼저 (못 풀면 재생기가 H.264로)
         const e = new Engine.HlsEng(v, info.hlsMaster + '&fam=' + fam, (m) => this.engFail(m), { start, tile, tvn: this.tvnWant(), cap: tile && !this.o.noCap ? S.deckQuality : null, onLevel: () => this.updQualityBadge(), onStall: () => this.stallTip() });
         this.eng = e; this.fam = fam;
         await e.start();
@@ -419,6 +419,12 @@ class Player {
     b.classList.toggle('edge', edge);
     const lbl = edge || S.liveLag === false ? '실시간' : '−' + Math.round(lat) + '초';
     if (b._l !== lbl) { b._l = lbl; b.innerHTML = '<i></i>' + lbl; b.title = edge ? '실시간' : '실제 방송보다 ' + Math.round(lat) + '초 늦음 · 누르면 따라잡기'; }
+    // 되감기 없는 실시간(방송 창 몇 초): 멈췄다가 다시 틀면 창보다 뒤에서(받아 둔 것으로) 재생됨 → 빨리 감기로는 한참 걸리니 바로 지금 방송으로 (유튜브와 같음)
+    const sp = this.liveSpan();
+    if (sp && !sp.dvr && t < sp.a - 1.5 && !v.paused && !v.seeking && !this.holding && S.liveCatch !== false) {
+      if (L.rate) { v.playbackRate = 1; L.rate = false; }
+      L.behind = false; this.seek(Math.max(sp.a, sp.b - this.liveTarget()), false); return;
+    }
     // 자동 따라잡기
     const userRate = !L.rate && v.playbackRate !== 1;
     if (S.liveCatch === false || L.behind || v.paused || v.seeking || v.readyState < 3 || userRate || this.holding || (L.lastStall && now - L.lastStall < 8000)) {
@@ -491,7 +497,9 @@ class Player {
   seek(t, user = true) {
     if (!isFinite(t)) return;
     const d = this.duration();
-    if (d) t = Math.max(0, Math.min(t, d - 0.2));
+    const L = this.liveSpan();
+    if (L) t = Math.max(L.a, Math.min(t, L.b - 0.2)); // 실시간: 되감을 수 있는 범위 안으로 (앞을 넘으면 재생기가 '방송 창 뒤' 오류)
+    else if (d) t = Math.max(0, Math.min(t, d - 0.2));
     if (user) this.userSeekAt = performance.now();
     if (user && this.info && this.info.live && d) { const L = this.lv || (this.lv = {}); L.behind = d - t > this.liveTarget() + 10; if (L.rate) { this.v.playbackRate = 1; L.rate = false; } }
     this.v.currentTime = t;
@@ -500,6 +508,25 @@ class Player {
   duration() {
     if (this.info && this.info.live) { const s = this.v.seekable; return s.length ? s.end(s.length - 1) : 0; }
     return (this.eng && this.eng.duration) || (this.info && this.info.duration) || this.v.duration || 0;
+  }
+  // 실시간: 되감을 수 있는 범위 a~b (b = 실시간). 범위의 시작은 0이 아니라 방송과 함께 앞으로 감.
+  // 1분이 안 되면(유튜브 초저지연은 3초 남짓) 되감기 없는 방송 → 막대는 꽉 채우고 막대로 옮기지 않음 (유튜브와 같음)
+  liveSpan() {
+    if (!(this.info && this.info.live)) return null;
+    const s = this.v.seekable; if (!s.length) return null;
+    const a = s.start(0), b = s.end(s.length - 1);
+    return { a, b, dvr: b - a >= 60 };
+  }
+  frac(t) { // 시간 → 막대 위 위치(0~1)
+    const L = this.liveSpan();
+    if (L) return L.dvr ? Math.max(0, Math.min(1, (t - L.a) / (L.b - L.a))) : 1;
+    if (this.info && this.info.live) return 0;
+    const d = this.duration(); return d ? Math.max(0, Math.min(1, t / d)) : 0;
+  }
+  timeAt(f) { // 막대 위 위치 → 시간
+    const L = this.liveSpan();
+    if (L) return L.dvr ? L.a + f * (L.b - L.a) : L.b;
+    return f * this.duration();
   }
   setMuted(m) { this.v.muted = m; this.updVol(); }
   stop() {
@@ -751,9 +778,9 @@ class Player {
     const pg = $('.prog2'), rail = $('.rail'), tip = $('.ptip');
     const posOf = (e) => { const r = rail.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
     const showTip = (f) => {
-      const d = this.duration(); const t = f * d;
+      const L = this.liveSpan(), t = this.timeAt(f);
       const ch = this.chapterAt(t);
-      tip.innerHTML = this.sbHTML(t) + (ch ? `<div class="pc">${esc(ch.title)}</div>` : '') + (this.info && this.info.live ? '-' + fmtTime(d - t) : fmtTime(t));
+      tip.innerHTML = this.sbHTML(t) + (ch ? `<div class="pc">${esc(ch.title)}</div>` : '') + (L ? (L.dvr ? '-' + fmtTime(L.b - t) : '실시간') : fmtTime(t));
       const r = rail.getBoundingClientRect(), w = tip.offsetWidth || 60;
       const x = Math.max(w / 2, Math.min(r.width - w / 2, f * r.width));
       tip.style.left = x + 'px';
@@ -764,11 +791,13 @@ class Player {
       if (e.button !== 0) return;
       e.stopPropagation();
       pg.setPointerCapture(e.pointerId); pg.classList.add('drag'); this.dragging = true;
-      const mv = (ev2) => { const f = posOf(ev2); showTip(f); this.drawPlayed(f); };
+      const mv = (ev2) => { const f = posOf(ev2); showTip(f); this.drawPlayed(this.frac(this.timeAt(f))); };
       const up = (ev2) => {
         pg.removeEventListener('pointermove', mv); pg.removeEventListener('pointerup', up); pg.removeEventListener('pointercancel', up);
         pg.classList.remove('drag'); this.dragging = false;
-        this.seek(posOf(ev2) * this.duration());
+        const L = this.liveSpan();
+        if (L && !L.dvr) { if (L.b - this.v.currentTime > this.liveTarget() + 3) this.liveJump(); return; } // 되감기 없는 실시간: 늦었을 때만 따라잡기
+        this.seek(this.timeAt(posOf(ev2)));
       };
       pg.addEventListener('pointermove', mv); pg.addEventListener('pointerup', up); pg.addEventListener('pointercancel', up);
       mv(e);
@@ -871,7 +900,7 @@ class Player {
     a.appendChild(n);
   }
   hideErr() { const e = this.$('.err'); e.classList.remove('on', 'members'); }
-  // TV 재생기를 쓸지: 설정(영상 보기 화면 전체 / 전체 화면만 / 안 씀)에 따라
+  // 안드로이드 재생기를 쓸지: 설정(영상 보기 화면 전체 / 전체 화면만 / 안 씀)에 따라
   tvnWant() {
     if (!this.o.tvn || !window.TVNV || !TVNV.can({ tvn: true })) return false;
     const m = TVNV.mode();
@@ -898,7 +927,7 @@ class Player {
   nativeFS() {
     try {
       const A = window.TDAndroid; if (!A || typeof A.nativePlay !== 'function') return false;
-      return false; // (따로 화면을 띄우는 방식은 쓰지 않음: 영상 칸 안 TV 재생기·전체 화면만 설정으로 대신)
+      return false; // (따로 화면을 띄우는 방식은 쓰지 않음: 영상 칸 안 안드로이드 재생기·전체 화면만 설정으로 대신)
       const i = this.info || {};
       if (this.mode === 'tile' || (this.cur && (this.cur.offline || this.cur.audio)) || i.local) return false;
       const abs = (u) => (u && u.startsWith('/') ? location.origin + u : u);
@@ -963,7 +992,7 @@ class Player {
     const L = this.info && this.info.loudness;
     const db = S.normalize && typeof L === 'number' ? Math.max(-12, Math.min(6, -14 - L)) : 0;
     this.gainDb = db;
-    if (this.eng && this.eng.tvn) { TVNV.setGain(db); return; } // TV 재생기: 재생기 소리 크기로 (줄이는 쪽만)
+    if (this.eng && this.eng.tvn) { TVNV.setGain(db); return; } // 안드로이드 재생기: 재생기 소리 크기로 (줄이는 쪽만)
     this.v._gm = Math.min(1, Math.pow(10, db / 20));
     this.volHook();
     if (this.v._reVol) this.v._reVol();
@@ -972,7 +1001,7 @@ class Player {
   volHook() {
     const v = this.v;
     const own = Object.getOwnPropertyDescriptor(v, 'volume');
-    if (own) return; // 이미 걸려 있음 (또는 TV 재생기가 맡는 중)
+    if (own) return; // 이미 걸려 있음 (또는 안드로이드 재생기가 맡는 중)
     const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
     if (!d || !d.get) return;
     if (!(v._gm > 0)) v._gm = 1;
@@ -1082,7 +1111,7 @@ class Player {
   tick() {
     const v = this.v, d = this.duration(), t = v.currentTime;
     if (!v.paused && v.readyState >= 3 && this.el.classList.contains('loading') && !v.seeking) this.el.classList.remove('loading');
-    if (!this.dragging) this.drawPlayed(d ? t / d : 0);
+    if (!this.dragging) this.drawPlayed(this.frac(t));
     if (this.info && this.info.live) {
       this.liveCtl(d, t);
     } else {
@@ -1104,7 +1133,7 @@ class Player {
     const v = this.v, d = this.duration(), b = v.buffered;
     let end = 0;
     for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + 0.5 && b.end(i) > end) end = b.end(i);
-    this.$('.buf').style.width = (d ? Math.min(1, end / d) * 100 : 0) + '%';
+    this.$('.buf').style.width = (this.info && this.info.live ? this.frac(end) : d ? Math.min(1, end / d) : 0) * 100 + '%';
   }
   drawPlayed(f) {
     this.$('.played').style.width = f * 100 + '%';
@@ -1367,7 +1396,7 @@ window.tdNativeDone = (r) => {
     IosFS.toggle(p.el, (fs) => p.fsCb(fs)); p.v.play().catch(() => { });
     return;
   }
-  if (r.ended) { // 영상이 끝남: 앱에서 끝난 것으로 → 다음 영상이 열리면 다시 TV 재생기로
+  if (r.ended) { // 영상이 끝남: 앱에서 끝난 것으로 → 다음 영상이 열리면 다시 안드로이드 재생기로
     TVNative.again = Date.now(); TVNative.lastId = TVNative.id;
     try { p.seek(Math.max(0, p.duration() - 0.3)); p.v.play().catch(() => { }); } catch (e) { }
     return;

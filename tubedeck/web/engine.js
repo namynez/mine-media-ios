@@ -455,16 +455,16 @@ const Engine = (() => {
           if (done) return; done = true;
           v.removeEventListener('loadedmetadata', ok); v.removeEventListener('error', bad);
           if (err) {
-            try { navigator.sendBeacon('/api/log', 'TV 재생기 실패: ' + err + ' ' + this.url.slice(0, 120)); } catch (x) { }
+            try { navigator.sendBeacon('/api/log', '안드로이드 재생기 실패: ' + err + ' ' + this.url.slice(0, 120)); } catch (x) { }
             this.tvn = false; this.native = false; TVNV.detach();
             return rej(new Error(err));
           }
-          this._nErr = () => { try { navigator.sendBeacon('/api/log', 'TV 재생기 오류: ' + (TVNV.lastErr || '?')); } catch (x) { } this.onFail('영상을 불러오지 못했습니다 (TV 재생기)'); };
+          this._nErr = () => { try { navigator.sendBeacon('/api/log', '안드로이드 재생기 오류: ' + (TVNV.lastErr || '?')); } catch (x) { } this.onFail('영상을 불러오지 못했습니다'); };
           v.addEventListener('error', this._nErr);
           res();
         };
         const ok = () => fin(null);
-        const bad = () => fin('TV 재생기 오류 ' + (TVNV.lastErr || ''));
+        const bad = () => fin('영상을 불러오지 못했습니다 (' + (TVNV.lastErr || '?') + ')');
         v.addEventListener('loadedmetadata', ok); v.addEventListener('error', bad);
         setTimeout(() => fin(done ? null : '재생목록을 받지 못했습니다'), 20000);
       });
@@ -487,12 +487,12 @@ const Engine = (() => {
           }
           if (this.opt.start > 0) try { v.currentTime = this.opt.start; } catch (e) { }
           // 재생 중 오류도 알려 줌
-          this._nErr = () => { try { navigator.sendBeacon('/api/log', 'iOS 재생기 오류: ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : '?')); } catch (x) { } this.onFail('영상을 불러오지 못했습니다 (아이폰 재생기 ' + (v.error ? v.error.code : '?') + ')'); };
+          this._nErr = () => { try { navigator.sendBeacon('/api/log', 'iOS 재생기 오류: ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : '?')); } catch (x) { } this.onFail('영상을 불러오지 못했습니다'); };
           v.addEventListener('error', this._nErr);
           res();
         };
         const ok = () => fin(null);
-        const bad = () => fin('아이폰 재생기 오류 ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : '?'));
+        const bad = () => fin('영상을 불러오지 못했습니다 (' + (v.error ? v.error.code + ' ' + (v.error.message || '') : '?') + ')');
         v.addEventListener('loadedmetadata', ok); v.addEventListener('error', bad);
         setTimeout(() => { if (v.readyState < 1) fin('재생목록을 받지 못했습니다'); }, 20000);
       });
@@ -524,7 +524,7 @@ const Engine = (() => {
     }
     nSetLevel(i) {
       const v = this.video, L = this.levels[i];
-      if (this.tvn) { // TV 재생기: 그 화질만 남긴 재생목록으로 같은 자리에서 다시
+      if (this.tvn) { // 안드로이드 재생기: 그 화질만 남긴 재생목록으로 같은 자리에서 다시
         this.nLvl = L ? i : -1;
         const u = !L ? this.url : /\/hls\/master\?/.test(this.url) ? this.url + '&h=' + L.h : L.uri;
         TVNV.load(u, this.opt.live ? 0 : v.currentTime, !!this.opt.live, !v.paused);

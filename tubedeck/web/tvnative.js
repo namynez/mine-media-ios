@@ -21,9 +21,9 @@
   const outVol = () => (st.muted ? 0 : Math.min(1, st.vol * gainMul));
   TVNV.setGain = (db) => { gainMul = Math.min(1, Math.pow(10, (db || 0) / 20)); try { A.nvVolume(outVol()); } catch (e) { } };
   const fire = (n) => { if (v) try { v.dispatchEvent(new Event(n)); } catch (e) { } };
-  const ranges = () => ({ length: st.d > 0 || st.buf > 0 ? 1 : 0, start: () => 0, end: () => Math.max(st.t, st.buf) });
+  const ranges = () => ({ length: st.d > 0 || st.buf > 0 ? 1 : 0, start: () => (st.d === Infinity ? (st.ls || 0) : 0), end: () => Math.max(st.t, st.buf) });
   const defs = {
-    currentTime: { get: () => st.t, set: (x) => { x = +x; if (!(x >= 0)) return; st.t = x; seeking = true; fire('seeking'); A.nvSeek(x); } },
+    currentTime: { get: () => st.t, set: (x) => { x = +x; if (!(x >= 0)) return; if (st.d === Infinity && (TVNV.seekLog = (TVNV.seekLog || 0) + 1) <= 10) try { navigator.sendBeacon('/api/log', 'nv seek ' + x.toFixed(1) + ' t=' + st.t.toFixed(1) + ' ls=' + st.ls + ' le=' + st.le + ' ← ' + String(new Error().stack || '').split('\n').slice(2, 6).map((l) => l.trim().replace(/https?:\/\/[^/]+/, '')).join(' | ')); } catch (e) { } st.t = x; seeking = true; fire('seeking'); A.nvSeek(x); } },
     duration: { get: () => (st.d > 0 ? st.d : (st.d === Infinity ? Infinity : NaN)) },
     paused: { get: () => !st.pwr },
     ended: { get: () => st.ended },
@@ -33,8 +33,8 @@
     videoWidth: { get: () => st.w },
     videoHeight: { get: () => st.h },
     buffered: { get: ranges },
-    // 실시간: 재생기가 알려 준 방송 창 길이(dl)까지가 되감을 수 있는 범위 (끝 = 실시간). Infinity를 주면 '−Infinity초'로 보였음
-    seekable: { get: () => (st.d === Infinity ? { length: 1, start: () => 0, end: () => (st.dl > 0 ? st.dl : Math.max(st.t, st.buf)) } : { length: st.d > 0 ? 1 : 0, start: () => 0, end: () => st.d }) },
+    // 실시간: 재생기가 알려 준 되감을 수 있는 범위 ls~le (끝 = 실시간, 방송을 연 뒤부터 늘어나는 시간). Infinity를 주면 '−Infinity초'로 보였음
+    seekable: { get: () => (st.d === Infinity ? { length: 1, start: () => st.ls || 0, end: () => (st.le > 0 ? st.le : Math.max(st.t, st.buf)) } : { length: st.d > 0 ? 1 : 0, start: () => 0, end: () => st.d }) },
     error: { get: () => null },
     volume: { get: () => st.vol, set: (x) => { st.vol = Math.max(0, Math.min(1, +x)); A.nvVolume(outVol()); fire('volumechange'); } },
     muted: { get: () => st.muted, set: (x) => { st.muted = !!x; A.nvVolume(outVol()); fire('volumechange'); } },
@@ -191,7 +191,7 @@
   TVNV.active = (video) => v && v === video;
   // url: HLS 재생목록, start: 시작 위치(초), live: 실시간
   TVNV.load = (url, start, live, play) => {
-    metaSent = false; st.state = 2; st.ended = false;
+    TVNV.seekLog = 0; metaSent = false; st.state = 2; st.ended = false;
     url = new URL(url, location.href).href; // 안드로이드 재생기는 전체 주소가 필요
     A.nvLoad(JSON.stringify({ url, start: start > 0 ? start : 0, live: !!live, play: play !== false, vol: outVol(), rate: st.rate }));
   };
@@ -211,7 +211,7 @@
     st.t = s.t; st.buf = s.buf || 0; st.state = s.state;
     if (s.pk !== undefined) TVNV.pk = Math.max(TVNV.pk || 0, s.pk); // 소리 크기 (소리 없음 감지)
     st.d = s.d === -2 ? Infinity : s.d > 0 ? s.d : NaN;
-    st.dl = s.dl || 0;
+    st.ls = s.ls || 0; st.le = s.le || 0;
     if (s.w && s.h && (s.w !== st.w || s.h !== st.h)) { st.w = s.w; st.h = s.h; if (metaSent) fire('resize'); }
     if (!metaSent && (s.state >= 3 || st.d > 0)) { metaSent = true; fire('loadedmetadata'); fire('durationchange'); fire('loadeddata'); fire('canplay'); }
     else if (was.d !== st.d && !(isNaN(was.d) && isNaN(st.d))) fire('durationchange');
