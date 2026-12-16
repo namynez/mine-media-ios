@@ -2029,6 +2029,15 @@ function popMenu(at, items, wide){
   placeMenu(m, at);
 }
 document.addEventListener('click', e => { if ($('pmenu').classList.contains('on') && !e.target.closest('#pmenu') && performance.now() - menuOpenAt > 80) closeMenu(); });
+// 폰(손가락): 메뉴 밖 아무 곳이나 누르면 메뉴만 닫음 (누른 곳은 눌리지 않게).
+// 원인: 아이폰은 빈 곳을 눌러도 click이 오지 않고, 안드로이드는 곡 줄을 누르면 '곡 고르기'가 click을 먼저 가로채서 위의 닫기가 안 돌았음
+let menuSwallow = 0;
+document.addEventListener('pointerdown', e => {
+  const m = $('pmenu');
+  if (e.pointerType === 'mouse' || !m.classList.contains('on') || e.target.closest('#pmenu') || (menuAnchor && menuAnchor.contains(e.target)) || performance.now() - menuOpenAt <= 80) return;
+  closeMenu(); menuSwallow = performance.now();
+}, true);
+document.addEventListener('click', e => { if (menuSwallow && performance.now() - menuSwallow < 700){ menuSwallow = 0; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 // 메뉴를 연 버튼(대기열·취침 타이머·EQ·⋯ 등)을 다시 누르면 메뉴만 닫음 (다시 열지 않음)
 document.addEventListener('click', e => {
   const m = $('pmenu');

@@ -553,6 +553,7 @@
   const unpick = () => { if (picked) picked.classList.remove('pick'); picked = null; clearTimeout(pickT); };
   document.addEventListener('click', (e) => {
     if (tvOn()) return;
+    if (typeof menuSwallow !== 'undefined' && menuSwallow && performance.now() - menuSwallow < 700) return; // 메뉴 밖을 눌러 메뉴만 닫은 것 (곡은 고르지 않음)
     const li = e.target.closest && e.target.closest('#ol li');
     if (!li) { if (!e.target.closest || !e.target.closest('#pmenu')) unpick(); return; }
     // 줄 안의 버튼·링크(담기·⋯·가수 이름·고르기 번호)는 그대로
