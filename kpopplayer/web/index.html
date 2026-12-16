@@ -2259,7 +2259,27 @@ function songMenu(s, at){
   if (s.artistId || s.albumId) items.push('-');
   if (s.artistId) items.push({ic: ICO.artist, label: '가수 페이지', fn: () => { if (tab !== 'search' && tab !== 'my' && tab !== 'hist' && tab !== 'top100' && tab !== 'genre') setTab('search'); openArtist(s.artistId, s.artist); }});
   if (s.albumId) items.push({ic: ICO.album, label: '앨범 보기', fn: () => openAlbum(s.albumId)});
+  items.push('-', {ic: '⟳', label: '곡 다시 받기 (가장 좋은 음질로)', fn: () => refetchSong(s)});
   popMenu(at, items);
+}
+// 곡 다시 받기: 받아 둔 소리 파일을 지우고 새로 받음 (듣던 곡이면 멈췄다가 같은 자리부터 다시)
+async function refetchSong(s){
+  let res; try { res = await resolveSong(s); } catch(e){ toast('곡을 찾지 못했어요: ' + e.message); return; }
+  if (!res || !res.id || res.local) return;
+  const isCur = !radioOn && curRes && curRes.id === res.id;
+  const at = isCur ? (A[ai].currentTime || 0) : 0, wasPlaying = isCur && !A[ai].paused;
+  if (isCur){ token++; clearTimeout(stallTimer); A.forEach(a => { try { stopRamp(a); clearEl(a); } catch(x){} }); setStatus('곡을 다시 받는 중…', 'busy'); }
+  if (preId === res.id){ try { clearEl(A[1-ai]); } catch(x){} preId = null; }
+  toast('곡을 다시 받는 중… · ' + s.title);
+  try {
+    const r = await fetch('/api/audio/refetch?id=' + encodeURIComponent(res.id), {method: 'POST'});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('오류 ' + r.status));
+    if (d.pending) toast('받는 데 오래 걸려요. 받는 대로 쓸게요 · ' + s.title);
+    else toast('다시 받았어요 · ' + s.title + (d.codec ? ' (' + d.codec + (d.size ? ' ' + (d.size / 1e6).toFixed(1) + 'MB' : '') + ')' : ''));
+    if (typeof ocRefresh === 'function') ocRefresh(true);
+  } catch(e){ toast('다시 받지 못했어요: ' + e.message); }
+  if (isCur && songs[cur]) playIndex(cur, {at, autoplay: wasPlaying});
 }
 
 /* ---------- 재생 대기열 ---------- */

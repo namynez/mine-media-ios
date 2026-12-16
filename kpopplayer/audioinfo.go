@@ -120,6 +120,72 @@ func registerAudioInfo(mux *http.ServeMux) {
 		writeJSON(w, out)
 	})
 
+	// 곡 다시 받기: 받아 둔 파일(임시 저장·보관 모두)을 지우고 지금 가장 좋은 음질로 새로 받음
+	mux.HandleFunc("/api/audio/refetch", func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("id")
+		if r.Method != http.MethodPost || !reVideoID.MatchString(id) {
+			http.Error(w, "bad", 400)
+			return
+		}
+		audioMu.Lock()
+		if j, ok := audioJobs[id]; ok {
+			select {
+			case <-j.done:
+			default:
+				audioMu.Unlock()
+				http.Error(w, "이미 받는 중이에요", 409)
+				return
+			}
+		}
+		delete(audioJobs, id)
+		audioMu.Unlock()
+		ytxFailMu.Lock()
+		delete(ytxFail, id)
+		ytxFailMu.Unlock()
+		removed := 0
+		for k := 0; k < 4; k++ { // 보관·임시 폴더에 여러 형식이 있을 수 있음
+			p := findAudioFile(id)
+			if p == "" {
+				break
+			}
+			var err error
+			for t := 0; t < 4; t++ {
+				if err = os.Remove(p); err == nil || os.IsNotExist(err) {
+					err = nil
+					break
+				}
+				time.Sleep(400 * time.Millisecond)
+			}
+			if err != nil {
+				w.WriteHeader(500)
+				writeJSON(w, map[string]any{"error": "파일을 지우지 못했어요: " + err.Error()})
+				return
+			}
+			os.Remove(p + ".lq")
+			removed++
+		}
+		j := startAudio(id)
+		select {
+		case <-j.done:
+		case <-time.After(170 * time.Second):
+			writeJSON(w, map[string]any{"pending": true, "removed": removed})
+			return
+		case <-r.Context().Done():
+			return
+		}
+		if j.err != nil {
+			w.WriteHeader(502)
+			writeJSON(w, map[string]any{"error": j.err.Error()})
+			return
+		}
+		out := map[string]any{"removed": removed}
+		if st, err := os.Stat(j.path); err == nil {
+			c, sr, ch := sniffAudio(j.path)
+			out["codec"], out["sr"], out["ch"], out["size"] = c, sr, ch, st.Size()
+		}
+		writeJSON(w, out)
+	})
+
 	// 임시 저장 비우기: 내 리스트 보관 곡과 지금 듣는 곡(skip)은 남김
 	mux.HandleFunc("/api/cache/clear", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
