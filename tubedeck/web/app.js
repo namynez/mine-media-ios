@@ -1292,6 +1292,7 @@ const Views = {
     <div class="setCard"><h2>자막</h2>
       <div class="setRow"><div class="sl"><b>자막 자동으로 켜기</b><span>영상에 아래 언어 자막이 있으면 켜서 재생합니다.</span></div>${sw('captions')}</div>
       <div class="setRow"><div class="sl"><b>자막 언어</b></div>${sel('captionLang', [['ko', '한국어'], ['en', '영어'], ['ja', '일본어'], ['zh', '중국어']])}</div>
+      <div class="setRow"><div class="sl"><b>소리 언어</b><span>여러 언어로 들을 수 있는 영상(더빙)에서 먼저 고를 언어. 그 언어가 없으면 원래 언어로 나옵니다.</span></div>${sel('audioLang', [['ko', '한국어'], ['orig', '원래 언어'], ['en', '영어'], ['ja', '일본어'], ['zh', '중국어']])}</div>
     </div>
     <div class="setCard"><h2>협찬·광고성 구간 건너뛰기</h2>
       <div class="setRow"><div class="sl"><b>자동으로 건너뛰기</b><span>SponsorBlock 공개 데이터로 영상 속 협찬 구간 등을 건너뜁니다. 진행 막대에 색으로 표시됩니다.</span></div>${sw('sponsor')}</div>

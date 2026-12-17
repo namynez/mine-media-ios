@@ -81,7 +81,7 @@ class Player {
     this.stop();
     this.ab = null; this.forceOnline = false;
     { const sb = this.$('.statsBox'); if (sb && sb.classList.contains('on')) this.toggleStats(); } // 새 영상을 열면 재생 정보는 닫음
-    this.meta = meta; this.info = null; this.lv = {}; this.forceDash = false; this.sb = null; this._sbPre = null; this.chapters = []; this.sponsor = []; this.skipped = new Set();
+    this.meta = meta; this.info = null; this.lv = {}; this.forceDash = false; this.audLang = null; this.sb = null; this._sbPre = null; this.chapters = []; this.sponsor = []; this.skipped = new Set();
     if (this.netHolding) { this.netHolding = false; clearTimeout(this.netHoldT); this.$('.toastIn').classList.remove('on'); }
     this.loadSeq = (this.loadSeq || 0) + 1; const seq = this.loadSeq;
     // 재생 정보: 시작에 걸린 시간 (정보 받기 · 첫 화면)
@@ -235,6 +235,7 @@ class Player {
         this.eng = e; this.fam = fam;
         await e.start();
         if (pref !== 'auto') this.pickHlsLevel(pref);
+        this.applyHlsLang();
         this.silenceWatch();
         return this.updQualityBadge();
       }
@@ -249,7 +250,7 @@ class Player {
       this.vlist = list;
       const cap = tile && !this.o.noCap ? S.deckQuality : null;
       const fmt = Engine.pick(list, pref, box.height || 540, cap);
-      const aud = (info.audio || [])[0];
+      const aud = this.pickAud(info);
       if (!fmt || !aud) throw new Error('지원하는 화질 없음');
       this.curAud = aud;
       const e = new Engine.Dash(v, { id: info.id, video: fmt, audio: aud, duration: info.duration, ahead: tile ? 25 : 120, onFail: (m) => this.engFail(m) });
@@ -271,6 +272,44 @@ class Player {
   }
 
   isHls() { return this.eng && this.eng.isHls; }
+  // ---- 여러 언어 소리(원래 언어·더빙) ----
+  // 고르는 순서: 이 영상에서 메뉴로 고른 언어 → 설정 '소리 언어'(기본 한국어) → 원래 언어
+  static langOf(l) { return String(l || '').toLowerCase().split(/[-_.]/)[0]; }
+  wantLang() { if (this.audLang) return this.audLang; const p = S.audioLang || 'ko'; return p === 'orig' ? null : p; }
+  static langName(l, orig) {
+    let n = l;
+    try { n = new Intl.DisplayNames(['ko'], { type: 'language' }).of(Player.langOf(l)) || l; } catch (e) { }
+    return n + (orig ? ' (원래 언어)' : '');
+  }
+  // DASH: 언어마다 하나 (서버가 원래 언어 → 기본 → 높은 음질 순으로 줌, 음량 압축판(drc)은 빼고)
+  dashLangs() {
+    const seen = new Set(), out = [];
+    for (const a of (this.info && this.info.audio) || []) {
+      if (/drc/.test(a.id)) continue;
+      const l = Player.langOf(a.lang);
+      if (seen.has(l)) continue;
+      seen.add(l); out.push({ lang: l, a, name: Player.langName(a.lang || '?', a.orig) });
+    }
+    return out;
+  }
+  pickAud(info) {
+    const all = (info.audio || []).filter(a => !/drc/.test(a.id));
+    const L = all.length ? all : (info.audio || []);
+    const w = this.wantLang();
+    return (w && L.find(a => Player.langOf(a.lang) === w)) || L[0];
+  }
+  // HLS: 원하는 언어 트랙으로 (트랙 목록이 늦게 오면 그때)
+  applyHlsLang() {
+    const h = this.eng && this.eng.hls; if (!h) return;
+    const go = () => {
+      const w = this.wantLang(), T = h.audioTracks || [];
+      if (!w || T.length < 2) return;
+      const i = T.findIndex(t => Player.langOf(t.lang) === w);
+      if (i >= 0 && i !== h.audioTrack) { this._aswT = performance.now(); h.audioTrack = i; }
+    };
+    go();
+    if (window.Hls && this._aswHooked !== h) { this._aswHooked = h; h.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => { if (this.eng && this.eng.hls === h) go(); }); }
+  }
   // 유튜브 원래 언어·더빙 소리 목록
   audioTracks() {
     if (!this.isHls() || !this.eng.hls) return [];
@@ -1057,6 +1096,7 @@ class Player {
       if (!this.eng || !this.isHls() || this.forceDash) { clearInterval(this._sw); this._sw = null; this.tapRest(); return; }
       const moving = v.currentTime !== lastT; lastT = v.currentTime;
       if (v.paused || v.seeking || !moving) { quiet = 0; this.tapRest(); return; }
+      if (performance.now() - (this._aswT || 0) < 15000) { quiet = 0; return; } // 소리 언어를 바꾸는 중 (잠깐 비는 것은 고장이 아님)
       const peak = this.eng && this.eng.tvn ? TVNV.peak() : this.tapPeak(); // 안드로이드 재생기는 재생기가 잰 값
       if (peak < 0) { quiet = 0; return; }
       quiet = peak < 1e-4 ? quiet + 1 : 0;
@@ -1179,6 +1219,10 @@ class Player {
       if (la.length > 1) add(`${ic('lang')}소리 트랙<span class="k">${esc((la.find(a => a.i === (this.info.aidx || 0)) || la[0]).name.split(' · ')[0])}</span>`, () => this.openMenu('laudio'));
       const at = this.audioTracks();
       if (at.length > 1) add(`${ic('lang')}오디오 언어<span class="k">${esc((at.find(a => a.on) || at[0]).name)}</span>`, () => this.openMenu('audio'));
+      else if (!this.isHls() && this.curAud && !(this.cur && this.cur.offline)) { // DASH(다른 방식으로 불러온 영상)도 언어 고르기
+        const dl = this.dashLangs();
+        if (dl.length > 1) add(`${ic('lang')}오디오 언어<span class="k">${esc((dl.find(x => x.a.id === this.curAud.id) || dl.find(x => x.lang === Player.langOf(this.curAud.lang)) || dl[0]).name)}</span>`, () => this.openMenu('daudio'));
+      }
       if (this.mode === 'main' && this.info && (this.info.captions || []).length)
         add(`${ic('cc')}자막<span class="k">${this.capCur ? esc(this.capCur.name) : '사용 안 함'}</span>`, () => this.openMenu('cc'));
       if (this.mode === 'main' && typeof Watch !== 'undefined' && Watch.player === this && Watch.deckIt && this.info && Watch.deckIt.id === this.info.id && !this.info.local)
@@ -1212,7 +1256,23 @@ class Player {
       }
     } else if (page === 'audio') {
       head('오디오 언어');
-      for (const a of this.audioTracks()) add(esc(a.name), () => { this.eng.hls.audioTrack = a.id; this.toastIn('오디오: ' + a.name); this.closeMenu(); }, a.on ? 'on' : '');
+      for (const a of this.audioTracks()) add(esc(a.name), () => {
+        const t = (this.eng.hls.audioTracks || [])[a.id];
+        if (t) this.audLang = Player.langOf(t.lang);
+        this._aswT = performance.now(); // 트랙을 바꾸는 동안 잠깐 소리가 비는 것을 '소리 없음'으로 보지 않게
+        this.eng.hls.audioTrack = a.id; this.toastIn('오디오: ' + a.name); this.closeMenu();
+      }, a.on ? 'on' : '');
+    } else if (page === 'daudio') {
+      head('오디오 언어');
+      const curL = this.curAud ? Player.langOf(this.curAud.lang) : '';
+      for (const x of this.dashLangs()) add(esc(x.name), () => {
+        this.closeMenu();
+        if (x.lang === curL) return;
+        this.audLang = x.lang;
+        const t = v.currentTime, playing = !v.paused;
+        this.toastIn('오디오: ' + x.name, 2000);
+        this.startEngine(t).then(() => { this.setupCaptions(); if (playing) this.play(); });
+      }, x.lang === curL ? 'on' : '');
     } else if (page === 'laudio') {
       head('소리 트랙');
       for (const a of (this.info.localAudio || [])) add(esc(a.name), () => {

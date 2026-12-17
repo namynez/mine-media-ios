@@ -266,6 +266,7 @@ type outFmt struct {
 	Label   string  `json:"label,omitempty"`
 	Lang    string  `json:"lang,omitempty"`
 	Default bool    `json:"default,omitempty"`
+	Orig    bool    `json:"orig,omitempty"` // 원래 언어 (더빙 아님)
 }
 
 func codecMime(f *ytFormat, kind string) string {
@@ -331,14 +332,19 @@ func playInfo(id string, r *resolved) map[string]any {
 				continue
 			}
 			lang := f.Language
-			def := f.LangPref >= 10 || strings.Contains(strings.ToLower(f.FormatNote), "original") || strings.Contains(f.FormatNote, "default")
-			audio = append(audio, outFmt{ID: f.FormatID, Mime: codecMime(f, "audio"), Bitrate: f.ABR, Size: size, Lang: lang, Default: def,
+			// 원래 언어와 '기본'을 나눔: 유튜브의 '기본(default)'은 요청한 지역 언어의 더빙(영어 등)일 수 있어서, 둘을 같게 치면 더빙이 먼저 골라졌음
+			orig := f.LangPref >= 10 || strings.Contains(strings.ToLower(f.FormatNote), "original")
+			def := strings.Contains(f.FormatNote, "default")
+			audio = append(audio, outFmt{ID: f.FormatID, Mime: codecMime(f, "audio"), Bitrate: f.ABR, Size: size, Lang: lang, Default: def, Orig: orig,
 				Label: strings.TrimSpace(f.FormatNote)})
 		}
 	}
-	// 소리: 기본(원래) 언어 → 비트레이트 높은 순, drc(음량 압축판)는 뒤로
+	// 소리: 원래 언어 → 기본 → 비트레이트 높은 순, drc(음량 압축판)는 뒤로 (화면이 설정 '소리 언어'로 다시 고름)
 	sort.SliceStable(audio, func(i, k int) bool {
 		a, b := audio[i], audio[k]
+		if a.Orig != b.Orig {
+			return a.Orig
+		}
 		if a.Default != b.Default {
 			return a.Default
 		}
