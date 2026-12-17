@@ -11,6 +11,9 @@ concurrency:
   group: minemusic-ios
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -53,3 +56,13 @@ jobs:
           name: MineMusic-ipa
           path: ios-minemusic/${{ env.IPA }}
           retention-days: 30
+
+      # 한 번에 모아 받기 쉽게: 'ipa-minemusic' 가지에 이번 IPA 만 (매번 덮어씀)
+      - name: ipa 가지에 올리기
+        working-directory: ios-minemusic
+        run: |
+          mkdir -p /tmp/ipa && cp "$IPA" /tmp/ipa/ && cd /tmp/ipa
+          git init -q -b ipa-minemusic
+          git -c user.name=github-actions -c user.email=actions@github.com add -A
+          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "$IPA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ipa-minemusic
