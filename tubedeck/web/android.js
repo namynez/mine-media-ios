@@ -53,13 +53,7 @@
     TV.list = null; route(true);
   };
 
-  // 다른 재생 방식(DASH)은 PC의 yt-dlp가 있어야 해서 폰에서는 쓰지 않음:
-  // 소리 없음 자동 감지(가상 기기처럼 소리를 낼 수 없는 기기에서 잘못 감지됨)와 '소리가 안 나와요' 전환을 끄고, 예전에 남은 목록도 비움
-  if (typeof Player !== 'undefined') {
-    Player.prototype.silenceWatch = function () { };
-    Player.dashIds = { has: () => false, add: () => { }, delete: () => { } };
-    try { localStorage.removeItem('td.dashIds'); } catch (e) { }
-  }
+  // 다른 재생 방식(DASH)은 PC의 yt-dlp가 있어야 해서 폰에서는 없음: '소리가 안 나와요'는 안드로이드 재생기 ↔ 웹 재생기 전환 (player.js switchWay)
 
   // 영상 설정 메뉴: 폰에서 의미 없는 항목(장면 저장 = PC 사진 폴더) 빼기
   if (typeof Player !== 'undefined') {
@@ -68,7 +62,7 @@
       const r = _om.call(this, page);
       const m = this.menuEl;
       if (m) {
-        m.querySelectorAll('.mi').forEach(mi => { if (/^\s*(장면 저장|소리가 안 나와요)/.test(mi.textContent)) mi.remove(); });
+        m.querySelectorAll('.mi').forEach(mi => { if (/^\s*장면 저장/.test(mi.textContent)) mi.remove(); });
         m.classList.add('plSheet');
         (document.fullscreenElement || document.body).appendChild(m); // 영상 칸 밖으로 (칸 안에서는 잘림)
       }

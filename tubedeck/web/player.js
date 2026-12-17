@@ -81,7 +81,7 @@ class Player {
     this.stop();
     this.ab = null; this.forceOnline = false;
     { const sb = this.$('.statsBox'); if (sb && sb.classList.contains('on')) this.toggleStats(); } // 새 영상을 열면 재생 정보는 닫음
-    this.meta = meta; this.info = null; this.lv = {}; this.forceDash = false; this.audLang = null; this.sb = null; this._sbPre = null; this.chapters = []; this.sponsor = []; this.skipped = new Set();
+    this.meta = meta; this.info = null; this.lv = {}; this.forceDash = false; this.audLang = null; this.noTvn = false; this.sb = null; this._sbPre = null; this.chapters = []; this.sponsor = []; this.skipped = new Set();
     if (this.netHolding) { this.netHolding = false; clearTimeout(this.netHoldT); this.$('.toastIn').classList.remove('on'); }
     this.loadSeq = (this.loadSeq || 0) + 1; const seq = this.loadSeq;
     // 재생 정보: 시작에 걸린 시간 (정보 받기 · 첫 화면)
@@ -218,7 +218,6 @@ class Player {
         if (pref !== 'auto') this.pickHlsLevel(pref);
         return this.updQualityBadge();
       }
-      if (Player.dashIds.has(info.id)) this.forceDash = true; // 전에 HLS 소리가 비었던 영상
       // 1순위: HLS — 기다림 없이 바로 시작, 화질 자동 조절
       if (info.hlsMaster && S.codec !== 'av01' && !this.forceDash) {
         const fams = info.hlsFams || {};
@@ -956,7 +955,7 @@ class Player {
   hideErr() { const e = this.$('.err'); e.classList.remove('on', 'members'); }
   // 안드로이드 재생기를 쓸지: 설정(영상 보기 화면 전체 / 전체 화면만 / 안 씀)에 따라
   tvnWant() {
-    if (!this.o.tvn || !window.TVNV || !TVNV.can({ tvn: true })) return false;
+    if (!this.o.tvn || this.noTvn || !window.TVNV || !TVNV.can({ tvn: true })) return false;
     const m = TVNV.mode();
     return m === 'all' || (m === 'fs' && !!this.fsOn);
   }
@@ -1092,34 +1091,22 @@ class Player {
     } catch (e) { return -1; }
   }
   tapRest() { if (this.tap && this.tap.ctx.state === 'running') this.tap.ctx.suspend().catch(() => { }); }
-  silenceWatch() {
-    clearInterval(this._sw); this._sw = null;
-    if (this.mode !== 'main' || !this.isHls() || !this.info || this.info.live || this.forceDash || this.fam === 'audio') return;
-    let quiet = 0, lastT = -1;
-    this._sw = setInterval(() => {
-      const v = this.v;
-      if (!this.eng || !this.isHls() || this.forceDash) { clearInterval(this._sw); this._sw = null; this.tapRest(); return; }
-      const moving = v.currentTime !== lastT; lastT = v.currentTime;
-      if (v.paused || v.seeking || !moving) { quiet = 0; this.tapRest(); return; }
-      if (performance.now() - (this._aswT || 0) < 15000) { quiet = 0; return; } // 소리 언어를 바꾸는 중 (잠깐 비는 것은 고장이 아님)
-      const peak = this.eng && this.eng.tvn ? TVNV.peak() : this.tapPeak(); // 안드로이드 재생기는 재생기가 잰 값
-      if (peak < 0) { quiet = 0; return; }
-      quiet = peak < 1e-4 ? quiet + 1 : 0;
-      if (quiet >= 6) {
-        clearInterval(this._sw); this._sw = null; this.tapRest();
-        console.warn('silent audio → dash');
-        Player.dashIds.add(this.info.id);
-        this.toastIn('소리가 나오지 않아 다른 방식으로 다시 불러와요', 3000);
-        this.engFail('소리 없음');
-      }
-    }, 1000);
-  }
+  // 소리 없음 자동 감지는 뺐음 (언어 바꿀 때 등 잘못 걸려서 다른 방식으로 넘어가고 계속 그 방식으로만 열리는 문제가 컸음).
+  // 소리가 정말 안 나오면 설정 메뉴 '소리가 안 나와요'로 그 영상만, 그때만 바꿈
+  silenceWatch() { clearInterval(this._sw); this._sw = null; this.tapRest(); }
   // 소리 문제로 다른 방식으로 바꾸기 (메뉴)
   switchWay() {
     if (!this.info) return;
     const id = this.info.id;
-    if (this.isHls()) { Player.dashIds.add(id); this.toastIn('다른 방식으로 다시 불러와요', 2000); this.engFail('직접 바꿈'); return; }
-    Player.dashIds.delete(id); this.forceDash = false;
+    if (window.TDAndroid) { // 안드로이드: 다른 방식(DASH)이 없음 → 안드로이드 재생기 ↔ 웹 재생기
+      this.noTvn = !(this.eng && this.eng.tvn);
+      const t = this.v.currentTime, playing = !this.v.paused;
+      this.toastIn(this.noTvn ? '다른 재생기로 다시 불러와요' : '기본 재생기로 다시 불러와요', 2000);
+      this.startEngine(t).then(() => { this.setupCaptions(); if (playing) this.play(); });
+      return;
+    }
+    if (this.isHls()) { this.toastIn('다른 방식으로 다시 불러와요', 2000); this.engFail('직접 바꿈'); return; }
+    this.forceDash = false;
     const t = this.v.currentTime, playing = !this.v.paused;
     this.toastIn('기본 방식으로 다시 불러와요', 2000);
     this.startEngine(t).then(() => { this.setupCaptions(); if (playing) this.play(); });
@@ -1247,7 +1234,7 @@ class Player {
       if (this.mode === 'main' && this.info && this.info.offline)
         add(`${ic('refresh')}보관본 대신 온라인으로<span class="k">${this.forceOnline ? '온라인' : '보관본'}</span>`, () => { this.closeMenu(); this.forceOnline = !this.forceOnline; const t = v.currentTime; this.startEngine(t).then(() => this.play()); });
       if (this.mode === 'main' && this.info && !this.info.live && (this.isHls() || this.forceDash) && !(this.cur && (this.cur.audio || this.cur.offline)))
-        add(`${ic('volHigh')}소리가 안 나와요<span class="k">${this.isHls() ? '다른 방식으로 재생' : '기본 방식으로 되돌리기'}</span>`, () => { this.closeMenu(); this.switchWay(); });
+        add(`${ic('volHigh')}소리가 안 나와요<span class="k">${window.TDAndroid ? (this.noTvn ? '기본 재생기로 되돌리기' : '다른 재생기로 재생') : this.isHls() ? '다른 방식으로 재생' : '기본 방식으로 되돌리기'}</span>`, () => { this.closeMenu(); this.switchWay(); });
       if (this.mode === 'main' && !(this.cur && this.cur.audio))
         add(`${ic('camera')}장면 저장<span class="k">S</span>`, () => { this.closeMenu(); this.snapshot(); });
       add(`${ic('chart')}재생 정보`, () => { this.toggleStats(); this.closeMenu(); });
@@ -1455,15 +1442,8 @@ class Player {
   }
 }
 
-// 빠른 재생 방식(HLS)에서 소리가 비었던 영상 목록 — 다음에도 처음부터 다른 방식(DASH)으로 틂
-Player.dashIds = (() => {
-  let a = [];
-  try { if (localStorage.getItem('td.dashIdsV') !== '2') { localStorage.removeItem('td.dashIds'); localStorage.setItem('td.dashIdsV', '2'); } } catch (e) { } // 예전 판: 소리 언어를 바꿀 때 '소리 없음'으로 잘못 걸려 들어간 영상들이 섞여 있어서 한 번 비움
-  try { a = JSON.parse(localStorage.getItem('td.dashIds') || '[]'); } catch (e) { }
-  const set = new Set(Array.isArray(a) ? a : []);
-  const save = () => { try { localStorage.setItem('td.dashIds', JSON.stringify([...set].slice(-300))); } catch (e) { } };
-  return { has: id => set.has(id), add: id => { set.delete(id); set.add(id); save(); }, delete: id => { set.delete(id); save(); } };
-})();
+// 예전 판이 남긴 '다른 방식으로만 열 영상' 목록 지우기 (이제 기억하지 않음)
+try { localStorage.removeItem('td.dashIds'); localStorage.removeItem('td.dashIdsV'); } catch (e) { }
 
 // ---------- TV: 안드로이드 기본 영상 재생기에서 돌아옴 ----------
 const TVNative = { p: null, id: '', again: 0, lastId: '' };
