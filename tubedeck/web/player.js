@@ -231,7 +231,7 @@ class Player {
         if (vp9 && S.codec === 'avc1' && fams.avc1 && wantH !== 99999 && wantH > fams.avc1 * 1.05) fam = 'vp09';
         if (tile && fams.avc1) fam = 'avc1';
         if (fams.vp09 && S.codec !== 'avc1' && window.TVNV && TVNV.can({ tvn: this.tvnWant() })) fam = 'vp09'; // 안드로이드 재생기: VP9 먼저 (못 풀면 재생기가 H.264로)
-        const e = new Engine.HlsEng(v, info.hlsMaster + '&fam=' + fam, (m) => this.engFail(m), { start, tile, tvn: this.tvnWant(), cap: tile && !this.o.noCap ? S.deckQuality : null, onLevel: () => this.updQualityBadge(), onStall: () => this.stallTip() });
+        const e = new Engine.HlsEng(v, info.hlsMaster + '&fam=' + fam, (m) => this.engFail(m), { start, tile, tvn: this.tvnWant(), lang: this.wantLang() || '', cap: tile && !this.o.noCap ? S.deckQuality : null, onLevel: () => this.updQualityBadge(), onStall: () => this.stallTip() });
         this.eng = e; this.fam = fam;
         await e.start();
         if (pref !== 'auto') this.pickHlsLevel(pref);
@@ -312,6 +312,11 @@ class Player {
   }
   // 유튜브 원래 언어·더빙 소리 목록
   audioTracks() {
+    if (this.isHls() && this.eng.tvn) { // 안드로이드 재생기: 재생목록에서 읽은 언어 목록
+      const A = this.eng.nAudio || [];
+      const cur = this.eng.nLang && A.some(a => a.lang === this.eng.nLang) ? this.eng.nLang : ((A.find(a => a.orig) || A[0] || {}).lang);
+      return A.map(a => ({ id: a.lang, lang: a.lang, name: Player.langName(a.lang, a.orig), on: a.lang === cur }));
+    }
     if (!this.isHls() || !this.eng.hls) return [];
     const h = this.eng.hls;
     return (h.audioTracks || []).map((t, i) => {
@@ -1257,6 +1262,11 @@ class Player {
     } else if (page === 'audio') {
       head('오디오 언어');
       for (const a of this.audioTracks()) add(esc(a.name), () => {
+        if (this.eng.tvn) { // 안드로이드 재생기
+          this.audLang = a.lang; this._aswT = performance.now();
+          if (!a.on) this.eng.nSetLang(a.lang);
+          this.toastIn('오디오: ' + a.name); this.closeMenu(); return;
+        }
         const t = (this.eng.hls.audioTracks || [])[a.id];
         if (t) this.audLang = Player.langOf(t.lang);
         this._aswT = performance.now(); // 트랙을 바꾸는 동안 잠깐 소리가 비는 것을 '소리 없음'으로 보지 않게
@@ -1448,6 +1458,7 @@ class Player {
 // 빠른 재생 방식(HLS)에서 소리가 비었던 영상 목록 — 다음에도 처음부터 다른 방식(DASH)으로 틂
 Player.dashIds = (() => {
   let a = [];
+  try { if (localStorage.getItem('td.dashIdsV') !== '2') { localStorage.removeItem('td.dashIds'); localStorage.setItem('td.dashIdsV', '2'); } } catch (e) { } // 예전 판: 소리 언어를 바꿀 때 '소리 없음'으로 잘못 걸려 들어간 영상들이 섞여 있어서 한 번 비움
   try { a = JSON.parse(localStorage.getItem('td.dashIds') || '[]'); } catch (e) { }
   const set = new Set(Array.isArray(a) ? a : []);
   const save = () => { try { localStorage.setItem('td.dashIds', JSON.stringify([...set].slice(-300))); } catch (e) { } };

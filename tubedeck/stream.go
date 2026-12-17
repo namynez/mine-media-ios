@@ -1021,6 +1021,7 @@ func langName(lang string, auto bool) string {
 func handleHLSMaster(w http.ResponseWriter, r *http.Request) {
 	id, fam := r.URL.Query().Get("id"), r.URL.Query().Get("fam")
 	onlyH, _ := strconv.Atoi(r.URL.Query().Get("h")) // 아이폰 재생기 화질 고르기: 이 높이 화질만 (소리 묶음은 그대로)
+	lang := r.URL.Query().Get("lang")                // 안드로이드 재생기: 이 언어 소리만 남김 (재생기가 언어를 고르는 창이 없음)
 	if fam == "" {
 		fam = "avc1"
 	}
@@ -1057,7 +1058,7 @@ func handleHLSMaster(w http.ResponseWriter, r *http.Request) {
 				base, _ := url.Parse(mu)
 				w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 				w.Header().Set("Cache-Control", "no-store")
-				w.Write(onlyHeight(filterMaster(b, base, fam), onlyH))
+				w.Write(onlyHeight(filterMaster(b, base, fam, lang), onlyH))
 				return
 			}
 		}
@@ -1074,7 +1075,7 @@ func handleHLSMaster(w http.ResponseWriter, r *http.Request) {
 			base, _ := url.Parse(mu)
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 			w.Header().Set("Cache-Control", "no-store")
-			w.Write(onlyHeight(filterMaster(string(body), base, fam), onlyH))
+			w.Write(onlyHeight(filterMaster(string(body), base, fam, lang), onlyH))
 			return
 		}
 	}
@@ -1116,7 +1117,7 @@ func onlyHeight(m []byte, h int) []byte {
 	return []byte(strings.Join(out, "\n"))
 }
 
-func filterMaster(m string, base *url.URL, fam string) []byte {
+func filterMaster(m string, base *url.URL, fam, lang string) []byte {
 	lines := strings.Split(strings.ReplaceAll(m, "\r\n", "\n"), "\n")
 	has234 := strings.Contains(m, `AUDIO="234"`)
 	var head, audio, variants []string
@@ -1181,6 +1182,20 @@ func filterMaster(m string, base *url.URL, fam string) []byte {
 			ordered = append([]string{a}, ordered...)
 		} else {
 			ordered = append(ordered, a)
+		}
+	}
+	// 고른 언어만 남김 (그 언어가 없으면 그대로: 원래 언어가 기본)
+	if lang = hlsLangOf(`LANGUAGE="` + lang + `"`); lang != "" {
+		var keep []string
+		for _, a := range ordered {
+			if hlsLangOf(a) == lang {
+				a = strings.Replace(a, "DEFAULT=NO", "DEFAULT=YES", 1)
+				a = strings.Replace(a, "AUTOSELECT=NO", "AUTOSELECT=YES", 1)
+				keep = append(keep, a)
+			}
+		}
+		if len(keep) > 0 {
+			ordered = keep
 		}
 	}
 	if fam == "audio" && len(ordered) > 0 {
@@ -1283,4 +1298,21 @@ func writeYtCookies() (string, error) {
 		return "", err
 	}
 	return f.Name(), nil
+}
+
+// #EXT-X-MEDIA 줄의 언어 (ko-KR → ko)
+func hlsLangOf(l string) string {
+	i := strings.Index(l, `LANGUAGE="`)
+	if i < 0 {
+		return ""
+	}
+	v := l[i+10:]
+	if j := strings.Index(v, `"`); j >= 0 {
+		v = v[:j]
+	}
+	v = strings.ToLower(v)
+	if j := strings.IndexAny(v, "-_."); j >= 0 {
+		v = v[:j]
+	}
+	return v
 }

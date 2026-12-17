@@ -446,6 +446,8 @@ const Engine = (() => {
     startTVN() {
       const v = this.video;
       this.native = true; this.tvn = true; this.levels = []; this.nLvl = -1;
+      // 소리 언어: 안드로이드 재생기에는 언어 고르는 창이 없어서 서버가 그 언어만 남긴 재생목록을 줌
+      if (this.opt.lang && /\/hls\/master\?/.test(this.url)) { this.nLang = this.opt.lang; this.url = this.url.replace(/&lang=[^&]*/, '') + '&lang=' + encodeURIComponent(this.opt.lang); }
       this.nReadLevels();
       TVNV.attach(v);
       TVNV.load(this.url, this.opt.start, !!this.opt.live, false);
@@ -502,9 +504,18 @@ const Engine = (() => {
     // 아이폰 재생기: 재생목록(마스터)에서 화질 목록·조각 길이를 읽음 (화질 고르기·실시간 표시·재생 정보용)
     async nReadLevels() {
       try {
-        const base = new URL(this.url, location.href);
+        const base = new URL(this.url.replace(/&lang=[^&]*/, ''), location.href); // 언어를 거르기 전 목록 (언어 고르기 메뉴용)
         const txt = await (await fetch(base)).text();
         const ls = [], lines = txt.split(/\r?\n/);
+        // 소리 언어 목록 (언어마다 하나): {lang, name, orig, def}
+        const auds = [], seenL = new Set();
+        for (const l of lines) {
+          if (!/^#EXT-X-MEDIA:/.test(l) || !/TYPE=AUDIO/.test(l)) continue;
+          const g = (k) => { const r = new RegExp('(?:[:,])' + k + '="([^"]*)"').exec(l); return r ? r[1] : ''; };
+          const lang = g('LANGUAGE').toLowerCase().split(/[-_.]/)[0]; if (!lang || seenL.has(lang)) continue;
+          seenL.add(lang); auds.push({ lang, name: g('NAME'), orig: /original/i.test(g('NAME')) || /\.4$/.test(g('YT-EXT-AUDIO-CONTENT-ID')), def: /DEFAULT=YES/.test(l) });
+        }
+        this.nAudio = auds;
         for (let i = 0; i < lines.length; i++) {
           const m = /^#EXT-X-STREAM-INF:(.*)$/.exec(lines[i]); if (!m) continue;
           const at = (k) => { const r = new RegExp('(?:^|,)' + k + '=("[^"]*"|[^,]*)').exec(m[1]); return r ? r[1].replace(/"/g, '') : ''; };
@@ -521,6 +532,16 @@ const Engine = (() => {
           const td = /#EXT-X-TARGETDURATION:(\d+(?:\.\d+)?)/.exec(vt); if (td) this.td = +td[1];
         }
       } catch (e) { }
+    }
+    // 안드로이드 재생기: 소리 언어 바꾸기 (그 언어만 남긴 재생목록으로 같은 자리에서 다시)
+    nSetLang(lang) {
+      if (!this.tvn) return;
+      const v = this.video;
+      this.nLang = lang;
+      this.url = this.url.replace(/&lang=[^&]*/, '') + (lang ? '&lang=' + encodeURIComponent(lang) : '');
+      const L = this.levels[this.nLvl];
+      const u = L && /\/hls\/master\?/.test(this.url) ? this.url + '&h=' + L.h : this.url;
+      TVNV.load(u, this.opt.live ? 0 : v.currentTime, !!this.opt.live, !v.paused);
     }
     nSetLevel(i) {
       const v = this.video, L = this.levels[i];

@@ -1766,3 +1766,12 @@ html.tdios .deckMain.fakeFs > .fakeFsR{right:auto;left:max(10px,env(safe-area-in
 .xpBox .xpPeer .st{margin-left:auto;font-size:12px}
 .xpBox .xpNum{width:100%;box-sizing:border-box;height:52px;text-align:center;font:700 28px ui-monospace,Consolas,monospace;letter-spacing:.3em;border-radius:10px;border:1px solid var(--line);background:var(--surface2);color:var(--text);outline:none}
 .xpBox .xpNum:focus{border-color:var(--accent)}
+/* 폰 검색 결과: 큰 썸네일 카드 (채널·안내·Shorts 줄은 한 줄 전체) */
+.srchCards>.sub,.srchCards>.empty,.srchCards>.hscroll,.srchCards>.shelf,.srchCards>.chanRow{grid-column:1/-1}
+/* 아이폰 [바로 보기]·[미리보기]: 작은 썸네일(가로 줄 목록)에서는 글자 없이 아이콘만 → 썸네일 밖으로 넘치지 않게 */
+.row .iosBar .iosBtns{gap:6px}
+.row .iosBar .iosBtns button{min-width:0;padding:7px;border-radius:50%}
+.row .iosBar .iosBtns button span{display:none}
+.row .iosBar .iosSide button{width:26px;height:26px;flex-basis:26px}
+.row .iosBar .iosBtns{right:34px}
+.thumb:has(.iosBar) .dur{opacity:0}

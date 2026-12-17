@@ -467,9 +467,10 @@ function renderItems(container, items, mode = 'grid', state = {}) {
     else if (it.type === 'playlist') el = playlistCard(it, mode === 'list');
     else el = mode === 'list' ? videoRow(it) : videoCard(it);
     if (it.type === 'channel' && mode === 'grid') el.style.gridColumn = 'auto';
+    if (it.type === 'channel' && mode === 'cards') el.style.gridColumn = '1/-1'; // 좁은 화면 검색: 채널은 한 줄 전체
     container.appendChild(el);
     count++;
-    if (!shelfDone && shorts.length >= 3 && count === (mode === 'list' ? 4 : 8)) {
+    if (!shelfDone && shorts.length >= 3 && count === (mode === 'grid' ? 8 : 4)) {
       container.appendChild(shortsShelf(shorts, mode)); shelfDone = true;
     }
   }
@@ -815,7 +816,10 @@ const Views = {
     };
     bar.appendChild(featBtn);
     v.appendChild(bar);
-    const list = h('<div class="list"></div>');
+    // 좁은 화면(폰): 유튜브 앱처럼 큰 썸네일 카드 (가로 줄은 썸네일이 작고 글이 옆에 눌려 불편함)
+    const cards = matchMedia('(max-width: 700px)').matches;
+    const mode = cards ? 'cards' : 'list';
+    const list = h(cards ? '<div class="grid srchCards"></div>' : '<div class="list"></div>');
     v.appendChild(list);
     if (!query) { list.appendChild(emptyBox('search', '검색어를 입력하세요', '')); return; }
     list.appendChild(skeletonGrid(6));
@@ -828,12 +832,12 @@ const Views = {
     const st = {};
     const isShort = F.type === 'short';
     if (isShort) { const g = h('<div class="hscroll" style="flex-wrap:wrap"></div>'); data.items.forEach(i => g.appendChild(shortCard(i))); list.appendChild(g); }
-    else renderItems(list, data.items, 'list', st);
+    else renderItems(list, data.items, mode, st);
     let tok = data.cont;
     if (tok) infinite(v, async () => {
       const d = await API.get('/api/search?token=' + encodeURIComponent(tok));
       if (isShort) { const g = list.querySelector('.hscroll'); d.items.forEach(i => g.appendChild(shortCard(i))); }
-      else renderItems(list, d.items, 'list', st);
+      else renderItems(list, d.items, mode, st);
       tok = d.cont; return !!tok && d.items.length > 0;
     });
   },
