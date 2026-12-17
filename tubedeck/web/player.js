@@ -619,9 +619,16 @@ class Player {
     const tr = document.createElement('track');
     tr.kind = 'subtitles'; tr.src = c.url; tr.srclang = c.lang.split('-')[0]; tr.label = c.name; tr.default = true;
     this.v.appendChild(tr);
-    tr.addEventListener('load', () => { tr.track.mode = 'showing'; });
+    this.capOnly(tr);
+    tr.addEventListener('load', () => { tr.track.mode = 'showing'; this.capOnly(tr); });
     tr.addEventListener('error', () => this.toastIn('자막을 불러오지 못했습니다'));
     setTimeout(() => { if (tr.track) tr.track.mode = 'showing'; }, 50);
+  }
+  // 우리가 고른 자막 하나만 보이게: 재생기가 따로 만든 자막 줄(유튜브 자막 묶음·방송 자막)이 함께 'showing'이면 겹쳐 보임
+  capOnly(tr) {
+    const v = this.v, mine = tr && tr.track;
+    for (const t of v.textTracks) if (t !== mine && t.mode === 'showing') t.mode = 'disabled';
+    if (!v._capGuard) { v._capGuard = true; v.textTracks.addEventListener('addtrack', (e) => { const cur = v.querySelector('track'); if (e.track && (!cur || e.track !== cur.track)) e.track.mode = 'disabled'; }); }
   }
   toggleCaptions() {
     const caps = (this.info && this.info.captions) || [];

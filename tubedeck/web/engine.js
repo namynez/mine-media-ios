@@ -323,6 +323,8 @@ const Engine = (() => {
         maxBufferSize: (this.opt.tile || quick) ? 60e6 : (window.TDAndroid || window.TDiOS ? 150e6 : 300e6),
         backBufferLength: 60, liveSyncDurationCount: 3, enableWorker: true, abrEwmaDefaultEstimate: 4000000,
         fragLoadingMaxRetry: 4, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 3,
+        // 자막은 화면이 직접 정리해서 띄움(/sub): 재생기 자체 자막·영상 속 방송 자막(CEA-608)은 띄우지 않음 (같이 뜨면 겹쳐 보였음)
+        subtitleDisplay: false, enableCEA708Captions: false,
       });
       this.retries = 0;
       h.on(Hls.Events.ERROR, (e, d) => {

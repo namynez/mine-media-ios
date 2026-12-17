@@ -877,6 +877,8 @@ func cleanVTT(b []byte) []byte {
 	blocks := strings.Split(text, "\n\n")
 	var out []string
 	out = append(out, "WEBVTT", "")
+	type vcue struct{ start, end, text string }
+	var cues []vcue
 	var prev []string
 	for _, blk := range blocks {
 		lines := strings.Split(strings.TrimSpace(blk), "\n")
@@ -925,7 +927,14 @@ func cleanVTT(b []byte) []byte {
 			continue
 		}
 		prev = cur
-		out = append(out, start+" --> "+end, strings.Join(fresh, "\n"), "")
+		cues = append(cues, vcue{start, end, strings.Join(fresh, "\n")})
+	}
+	// 시간이 겹치는 자막은 앞 것을 다음 것 시작에서 끝냄 → 한 번에 하나만 (겹치면 재생기가 위로 쌓아 여러 덩어리로 보였음)
+	for i, c := range cues {
+		if i+1 < len(cues) && vttTime(cues[i+1].start) > vttTime(c.start) && vttTime(cues[i+1].start) < vttTime(c.end) {
+			c.end = cues[i+1].start
+		}
+		out = append(out, c.start+" --> "+c.end, c.text, "")
 	}
 	return []byte(strings.Join(out, "\n"))
 }
@@ -1117,6 +1126,8 @@ func onlyHeight(m []byte, h int) []byte {
 	return []byte(strings.Join(out, "\n"))
 }
 
+var reHLSSubAttr = regexp.MustCompile(`,(SUBTITLES|CLOSED-CAPTIONS)=("[^"]*"|[A-Z]+)`)
+
 func filterMaster(m string, base *url.URL, fam, lang string) []byte {
 	lines := strings.Split(strings.ReplaceAll(m, "\r\n", "\n"), "\n")
 	has234 := strings.Contains(m, `AUDIO="234"`)
@@ -1136,7 +1147,11 @@ func filterMaster(m string, base *url.URL, fam, lang string) []byte {
 			if has234 && !strings.Contains(l, `AUDIO="234"`) {
 				continue
 			}
+			// 유튜브 자막 묶음은 빼고 (자막은 화면이 /sub 로 따로 정리해서 띄움. 재생기가 이것까지 띄우면 겹쳐 보였음)
+			l = reHLSSubAttr.ReplaceAllString(l, "")
 			variants = append(variants, l, rewriteHLS(base, next))
+		case strings.HasPrefix(l, "#EXT-X-MEDIA") && !strings.Contains(l, "TYPE=AUDIO"):
+			continue // 자막(SUBTITLES)·방송 자막(CLOSED-CAPTIONS) 묶음
 		case strings.HasPrefix(l, "#EXT-X-MEDIA"):
 			if has234 && !strings.Contains(l, `GROUP-ID="234"`) {
 				continue
