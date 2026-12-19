@@ -24,11 +24,14 @@ var appMux *http.ServeMux
 
 // 폰에서 막는 기능
 var remoteDeny = []string{
+	"/api/mcp/", // Claude 연결(MCP) 통로는 이 PC 안에서만
+	"/api/ai/",  // AI 도우미(통역·해설)도 이 PC 창에서만
+	"/api/aiavail",
 	// PC 창·프로그램 제어, PC 쪽 대화상자·폴더
 	"/api/show", "/api/winmenu", "/api/quit", "/api/bye", "/api/ping", "/api/upgrade", "/api/tools/update",
 	"/api/remote", "/api/remote/wait", "/api/miniwin", "/api/miniwin/", "/api/openfolder", "/api/notify",
 	"/api/fs/", "/api/local/pick", "/api/local/folder", "/api/local/locate", "/api/local/open", "/api/offline/dir", "/api/offline/export", "/api/offline/reveal", "/api/offline/close", "/offclose.html",
-	"/api/snapshot", "/api/log", "/api/crash", "/api/logfile", "/api/debug/",
+	"/api/snapshot", "/api/rec/", "/api/to-minemusic", "/api/log", "/api/crash", "/api/logfile", "/api/debug/",
 	// 영상은 PC에서만 재생 (폰으로 영상을 보내지 않음)
 	"/api/play", "/api/prep", "/v/", "/hls/", "/sub", "/lv/f/", "/lv/hls/", "/lv/sub/", "/tv/live/", "/tv/f", "/offline/",
 	// 로그인은 PC에서만

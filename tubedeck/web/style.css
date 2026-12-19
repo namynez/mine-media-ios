@@ -333,6 +333,7 @@ body.watching #side{background:var(--bg2)}
 /* ---------- 플레이어 ---------- */
 .pl{position:relative;width:100%;height:100%;background:#000;overflow:hidden;user-select:none;outline:0;container-type:size}
 .pl video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+.pl canvas.trk{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
 .pl.fit-cover video{object-fit:cover}
 .pl .poster{position:absolute;inset:0;background:#000 center/cover no-repeat;transition:opacity .4s;pointer-events:none}
 .pl .poster.off{opacity:0}
@@ -353,6 +354,7 @@ body.watching #side{background:var(--bg2)}
 .rail .seg.intro,.rail .seg.outro{background:#3dd8ff}
 .rail .seg.sponsor{background:#00d400}
 .rail .gap{position:absolute;top:-1px;bottom:-1px;width:3px;background:#000;opacity:.85}
+.rail .gap.sg{width:2px;background:#fff;opacity:.7}  /* 구간 분석 경계 */
 .rail .hoverbar{position:absolute;left:0;top:0;bottom:0;background:#ffffff33;border-radius:2px;display:none}
 .prog2:hover .hoverbar{display:block}
 .knob{position:absolute;width:14px;height:14px;border-radius:50%;background:#ff4a6a;top:50%;margin:-7px 0 0 -7px;transform:scale(0);transition:transform .12s;box-shadow:0 0 0 3px #ff3d6e44}
@@ -1775,3 +1777,44 @@ html.tdios .deckMain.fakeFs > .fakeFsR{right:auto;left:max(10px,env(safe-area-in
 .row .iosBar .iosSide button{width:26px;height:26px;flex-basis:26px}
 .row .iosBar .iosBtns{right:34px}
 .thumb:has(.iosBar) .dur{opacity:0}
+
+/* 실시간 번역·통역 자막 (aitrans.js) */
+.pl .aitr{position:absolute;left:50%;bottom:76px;transform:translateX(-50%);max-width:88%;text-align:center;z-index:6;pointer-events:none;opacity:0;transition:opacity .2s}
+.pl.hidectl .aitr,.pl.playing:not(.hover) .aitr{bottom:34px}
+.pl .aitr.on{opacity:1}
+.pl .aitr .t{display:inline-block;background:rgba(0,0,0,.72);color:#fff;font-size:clamp(16px,2.3vw,30px);font-weight:600;line-height:1.35;padding:4px 14px;border-radius:8px;text-shadow:0 1px 2px #000;white-space:pre-wrap}
+.pl .aitr .t.info{font-size:14px;font-weight:500;opacity:.85}
+.pl .aitr .o{color:#ddd;font-size:clamp(12px,1.4vw,18px);margin-bottom:4px;text-shadow:0 1px 3px #000}
+.pl .aitr .o:empty{display:none}
+
+.lvSG{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.lvClr{background:none;border:0;color:var(--dim);font:inherit;font-size:12px;cursor:pointer;padding:2px 6px;border-radius:6px}.lvClr:hover{background:var(--surface);color:var(--text)}
+.lvRow{position:relative}.lvRow>div:nth-child(2){flex:1}
+.lvDel{flex:none;align-self:center;width:26px;height:26px;border:0;border-radius:7px;background:none;color:var(--dim);cursor:pointer;display:grid;place-items:center;opacity:0}
+.tvRow:hover .lvDel,.lvDel:focus-visible{opacity:1}.lvDel:hover{background:var(--surface2);color:var(--text)}
+
+/* 녹화 (PC): 카세트 녹음 단추처럼 재생 단추 옆 빨간 ●, 녹화 중에는 빨간 ■ + 시간, 화면 왼쪽 위 깜빡이는 REC, 테두리 빨강 */
+.cb.b-rec{width:auto;min-width:42px;padding:0 9px;border-radius:21px;gap:6px;display:flex;align-items:center;justify-content:center}
+.cb.b-rec .rdot{width:15px;height:15px;border-radius:50%;background:#ff3b30;box-shadow:0 0 0 2px rgba(255,59,48,.25)}
+.cb.b-rec .rsq{display:none;width:11px;height:11px;border-radius:2px;background:#fff}
+.cb.b-rec .rt{display:none;font-size:13px;font-weight:800;font-variant-numeric:tabular-nums}
+.cb.b-rec:hover .rdot{background:#ff5a50;box-shadow:0 0 0 4px rgba(255,59,48,.3)}
+.cb.b-rec.recon{background:#e5281e;opacity:1;animation:recGlow 1.6s ease-in-out infinite}
+.cb.b-rec.recon .rdot{display:none}
+.cb.b-rec.recon .rsq,.cb.b-rec.recon .rt{display:block}
+@keyframes recGlow{0%,100%{box-shadow:0 0 0 0 rgba(255,59,48,.55)}50%{box-shadow:0 0 0 6px rgba(255,59,48,0)}}
+.pl .recOv{position:absolute;top:12px;left:12px;z-index:6;display:none;align-items:center;gap:7px;padding:5px 8px 5px 10px;border-radius:8px;background:rgba(0,0,0,.62);color:#fff;font-size:13px;cursor:pointer;backdrop-filter:blur(4px)}
+.pl .recOv.on{display:flex}
+.pl .recOv i,#recbar .rb i{width:10px;height:10px;border-radius:50%;background:#ff3b30;animation:recBlink 1.2s infinite}
+.pl .recOv b{color:#ff6b62;letter-spacing:.5px}
+.pl .recOv .rt{font-weight:700;font-variant-numeric:tabular-nums}
+.pl .recOv .rx{margin-left:2px;width:20px;height:20px;border-radius:50%;color:#fff;opacity:.7;font-size:12px}
+.pl .recOv .rx:hover{opacity:1;background:#ffffff22}
+.pl.recording::after{content:'';position:absolute;inset:0;border:3px solid #ff3b30;pointer-events:none;z-index:7;animation:recEdge 1.6s ease-in-out infinite}
+@keyframes recEdge{50%{border-color:rgba(255,59,48,.35)}}
+@keyframes recBlink{50%{opacity:.25}}
+.rail .recseg{position:absolute;top:-3px;bottom:-3px;background:#ff1f12;border-radius:3px;z-index:3;display:none;box-shadow:0 0 0 1px #fff8,0 0 8px rgba(255,40,30,.9)}
+#recbar{position:fixed;right:16px;top:72px;z-index:9000;display:flex;flex-direction:column;gap:6px;max-width:min(720px,94vw)}
+#recbar .rb{display:flex;align-items:center;gap:10px;background:rgba(20,20,20,.92);color:#fff;border:1px solid rgba(229,57,53,.6);border-radius:12px;padding:8px 10px 8px 14px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+#recbar .rb .t{font-variant-numeric:tabular-nums;color:#ffb4b4;font-weight:700}
+#recbar .rb .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8}
