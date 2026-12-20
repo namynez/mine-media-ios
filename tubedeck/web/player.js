@@ -1091,6 +1091,7 @@ class Player {
   async segPeek() {
     const id = this.info.id;
     try { const r = await API.get('/api/segments?id=' + id, { timeout: 8000 }); if (this.info && this.info.id === id) { this.segApply(r); if (r.state === 'working' || r.state === 'levels') this.segPoll(id); } } catch (e) { }
+    if (this.info && this.info.id === id) this.sidPeek();
   }
   async segStop() {
     const id = this.info && this.info.id; if (!id) return;
@@ -1119,24 +1120,50 @@ class Player {
       if (r.state === 'levels') { segMeasure(id, r.path); return this.segPoll(id); }   // 폰: 앱이 크기를 재는 중 (임시 구간이 앞에서부터)
       if (r.state === 'working') return this.segPoll(id);
       if (r.state === 'error' && (was === 'working' || was === 'levels')) return toast(r.msg || '구간 분석에 실패했어요', { err: true });
+      if (r.state === 'done') this.sidPeek();
       if (r.state === 'done' && (was === 'working' || was === 'levels')) toast(this.segs.length >= 2 ? '구간 ' + this.segs.length + '곡을 찾았어요 · 다음/이전 단추가 구간으로 움직여요' : (r.msg || '곡 사이를 찾지 못했어요'));
       // 제목 없는 곡이 있으면 한동안 30초마다 다시 (MineMusic AI 가 찾는 대로)
       if (this.segs.some(m => !m.title) && (this._segRe = (this._segRe || 0) + 1) < 40) this.segT = setTimeout(() => this.segPoll(id, true), 26000);
     }, quiet ? 4000 : 4000);
   }
+  // PC: MineMusic 엔진의 AI 곡 이름 찾기 상태 (구간 분석 뒤 저절로) → 메뉴·영상 위 표시
+  async sidPeek() {
+    if (this.mmPhone()) return;
+    try { this.sidSt = await API.get('/api/mm/songid', { timeout: 5000 }); } catch (e) { this.sidSt = null; }
+    this.segOverlay(this.segSt);
+    clearTimeout(this.sidT);
+    if (this.sidSt && this.sidSt.state === 'running' && this.info && this.sidSt.id === this.info.id) this.sidT = setTimeout(() => this.sidPeek(), 6000);
+  }
   // 구간 분석 중에는 영상 왼쪽 위에 작은 상태 표시 (받는 중 MB · 곡 사이 찾는 중 몇 분까지 · 지금까지 몇 곡)
   segOverlay(r) {
     let o = this.el.querySelector('.segov');
-    const on = r && (r.state === 'working' || r.state === 'levels') && this.mode === 'main' && S.segOv !== false;
+    const ai = this.sidSt && this.sidSt.state === 'running' && this.info && this.sidSt.id === this.info.id;   // 이 영상의 곡 이름을 AI 가 찾는 중
+    const on = (r && (r.state === 'working' || r.state === 'levels') || ai) && this.mode === 'main' && S.segOv !== false;
     if (!on) { if (o) { o.classList.add('out'); setTimeout(() => o.remove(), 400); } return; }
     if (!o) { o = document.createElement('div'); o.className = 'segov'; this.el.appendChild(o); }
     o.classList.remove('out');
-    const n = (r.marks || []).length;
+    const n = ((r && r.marks) || []).length;
+    if (ai && !(r && (r.state === 'working' || r.state === 'levels'))) {
+      const a = this.sidSt;
+      o.innerHTML = `<span class="sp"></span><b>AI 곡 이름 찾기</b> ${(a.done || 0)}/${a.total || '?'}곡${a.found ? ' · 찾음 ' + a.found : ''}`;
+      return;
+    }
     const what = r.state === 'levels' ? '곡 사이 찾는 중' + (r.upto ? ' · ' + fmtTime(r.upto) + '까지' : '')
       : r.bytes ? '소리 받는 중 · ' + Math.round(r.bytes / 1e6) + 'MB' + (/(\d+)%/.test(r.msg || '') ? ' (' + RegExp.$1 + '%)' : '') : (r.msg || '준비 중…');
     o.innerHTML = `<span class="sp"></span><b>구간 분석</b> ${esc(what)}${n >= 2 ? ' · ' + n + '곡' : ''}`;
   }
   segIdx(t) { let k = -1; for (let i = 0; i < this.segs.length; i++) if (+this.segs[i].t <= t + 0.5) k = i; return k; }
+  // 챕터가 영상을 다 나눴는지: 마지막 챕터가 10분 넘고 다른 챕터 중앙값의 2.5배 넘으면 '앞쪽만' (MineMusic chaptersPartial 과 같음)
+  // (12-20 사용자: "챕터가 나눠진 곡이라도 앞쪽 몇개만 구분해놓은 경우가 많았다. 챕터 마지막 이후 구간도 확인하자")
+  chFull() {
+    const ch = this.chapters || [];
+    if (ch.length < 2) return false;
+    const d = this.segDur(); if (!(d > 0)) return true;
+    const st = ch.map(c => +c.start || 0).sort((a, b) => a - b);
+    const ls = st.slice(1).map((x, i) => x - st[i]).sort((a, b) => a - b);
+    const last = d - st[st.length - 1];
+    return !(last > 600 && last > 2.5 * ls[Math.floor(ls.length / 2)]);
+  }
   // 다음/이전 단추가 옮겨 다닐 곳: 챕터 영상은 메뉴에서 구간 분석을 고르면 챕터(유튜브가 나눈 것)로, 아니면 구간 분석 결과
   chOn(set) {
     const id = this.info && this.info.id; if (!id) return false;
@@ -1148,7 +1175,7 @@ class Player {
     return set;
   }
   stepMarks() {
-    if ((this.chapters || []).length >= 2 && this.chOn()) return this.chapters.map(c => ({ t: +c.start || 0, title: c.title || '', c: true }));
+    if (this.chFull() && this.chOn()) return this.chapters.map(c => ({ t: +c.start || 0, title: c.title || '', c: true }));
     return this.segs.length >= 2 ? this.segs : [];
   }
   segStep(dir) {
@@ -1380,7 +1407,7 @@ class Player {
   }
   chapterAt(t) {
     let c = null;
-    for (const ch of this.chapters) if (t >= ch.start) c = ch;
+    if (this.chFull() || !(this.segs && this.segs.length >= 2)) for (const ch of this.chapters) if (t >= ch.start) c = ch;   // 챕터가 앞쪽만이면 구간(챕터 제목 포함)을 씀
     if (!c && this.segs && this.segs.length >= 2){ const k = this.segIdx(t); if (k >= 0) c = { start: +this.segs[k].t, title: (k + 1) + '/' + this.segs.length + ' ' + this.segLabel(this.segs[k], k) }; }
     return c;
   }
@@ -1423,7 +1450,7 @@ class Player {
     gaps.innerHTML = ''; segs.innerHTML = '';
     if (!d) return;
     for (const c of this.chapters.slice(1)) { const g = document.createElement('div'); g.className = 'gap'; g.style.left = (c.start / d * 100) + '%'; gaps.appendChild(g); }
-    if (!(this.chapters.length >= 2)) for (const m of (this.segs || []).slice(1)) { const g = document.createElement('div'); g.className = 'gap sg'; g.style.left = (+m.t / d * 100) + '%'; gaps.appendChild(g); }   // 구간 분석 경계
+    if (!this.chFull()) for (const m of (this.segs || []).slice(1)) { const g = document.createElement('div'); g.className = 'gap sg'; g.style.left = (+m.t / d * 100) + '%'; gaps.appendChild(g); }   // 구간 분석 경계
     if (this.ab) { const g = document.createElement('div'); g.className = 'seg ab'; const b = this.ab.b !== undefined ? this.ab.b : this.ab.a + d * 0.004; g.style.left = (this.ab.a / d * 100) + '%'; g.style.width = Math.max(0.4, (b - this.ab.a) / d * 100) + '%'; segs.appendChild(g); }
     for (const s of this.sponsor) { const g = document.createElement('div'); g.className = 'seg ' + s.cat; g.style.left = (s.start / d * 100) + '%'; g.style.width = Math.max(0.3, (s.end - s.start) / d * 100) + '%'; g.title = SB_NAMES[s.cat] || s.cat; segs.appendChild(g); }
   }
@@ -1460,7 +1487,7 @@ class Player {
         add(`${ic('replay')}구간 반복 (A-B)<span class="k">${abK}</span>`, () => { this.abStep(); this.closeMenu(); });
       }
       if (this.segBase() && this.segWhy()) { const why = this.segWhy(); add(`${ic('queue')}구간 분석<span class="k">${esc(why)}</span>`, () => { this.closeMenu(); toast('구간 분석: ' + why); }, 'dim'); }
-      else if (this.segBase() && (this.chapters || []).length >= 2) {   // 챕터 영상: 고르면 챕터로 다음/이전
+      else if (this.segBase() && this.chFull()) {   // 챕터 영상: 고르면 챕터로 다음/이전
         const on = this.chOn(), cn = this.chapters.length;
         add(`${ic('queue')}구간 분석<span class="k">챕터 ${cn}곡${on ? ' · 켜짐' : ''}</span>`, () => {
           this.closeMenu(); this.chOn(!on);
@@ -1474,13 +1501,22 @@ class Player {
         add(`${ic('queue')}구간 분석<span class="k">${k}</span>`, () => { this.closeMenu(); if (st.state !== 'working' && st.state !== 'levels' && !(n >= 2 && st.state === 'done')) this.segStart(); else toast(n >= 2 ? '구간 ' + n + '곡 · 다음/이전 단추로 구간을 옮겨 다녀요' : '구간을 찾는 중이에요'); });
         if (!busy && n >= 2 && st.old)   // MineMusic 이 예전 방식으로 나눈 것 → 새 방식(쉼 길이를 배워 곡 안 쉼은 거름)으로
           add(`${ic('refresh')}구간 다시 찾기<span class="k">새 방식 (v3)</span>`, () => { this.closeMenu(); this.segs = []; this.renderRail(); this.segStart(); });
+        if (!this.mmPhone() && this.sidSt && !this.sidSt.none) {   // PC: 구간 뒤 MineMusic AI 가 가사로 곡 이름 찾기 (끄면 저절로 안 함)
+          const a = this.sidSt, mine = a.state === 'running' && a.id === this.info.id;
+          add(`${ic('mix')}AI로 곡 이름 찾기<span class="k">${a.off ? '꺼짐' : mine ? '찾는 중 ' + (a.done || 0) + '/' + (a.total || '?') : a.state === 'running' ? '켜짐 · 다른 영상 하는 중' : '켜짐'}</span>`, async () => {
+            this.closeMenu();
+            try { this.sidSt = await API.send('/api/mm/songid', { on: !!a.off }); } catch (e) { }
+            toast(a.off ? 'AI로 곡 이름을 저절로 찾아요 (MineMusic 설정과 같음)' : 'AI 곡 이름 찾기를 껐어요 · 하던 것도 멈췄어요');
+            this.sidPeek();
+          });
+        }
         if (busy) {   // 진행 중: 영상 위 상태 표시 켜고 끄기 · 멈추기
           add(`${ic('info')}분석 상태 표시<span class="k">${S.segOv === false ? '보지 않기' : '보기'}</span>`, () => { saveSettings({ segOv: S.segOv === false }); this.segOverlay(this.segSt); this.openMenu('root'); });
           add(`${ic('close')}구간 분석 멈추기`, () => { this.closeMenu(); this.segStop(); });
         }
       }
       if (this.mode === 'main' && this.mmOK()) {
-        add(`${ic('headphones')}MineMusic으로 듣기<span class="k">${(this.chapters || []).length >= 2 ? '챕터 ' + this.chapters.length + '곡으로' : '영상 전체 한 곡'} · ${S.mmPlay === false ? '넣기만' : '바로 재생'}</span>`, () => { this.closeMenu(); this.toMineMusic(); });
+        add(`${ic('headphones')}MineMusic으로 듣기<span class="k">${this.chFull() ? '챕터 ' + this.chapters.length + '곡으로' : (this.chapters || []).length >= 2 ? '영상 전체 (챕터 뒤는 구간 분석)' : '영상 전체 한 곡'} · ${S.mmPlay === false ? '넣기만' : '바로 재생'}</span>`, () => { this.closeMenu(); this.toMineMusic(); });
         add(`${ic('headphones')}MineMusic으로 넘긴 뒤<span class="k">${S.mmPlay === false ? '리스트에 넣기만' : '바로 재생'}</span>`, () => { saveSettings({ mmPlay: S.mmPlay === false }); this.openMenu('root'); });
       }
       if (this.mode === 'main' && this.info && this.recOK()) {
