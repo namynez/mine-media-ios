@@ -88,6 +88,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var id = ""
     private var pending: [String] = [] // 페이지가 준비되기 전에 온 명령
     private var ready = false
+    private var lastPos: (Double, Double, Double, Double, Bool, Double, Double)? // 화면을 만들기 전에 온 자리도 기억 (12-25: 먼저 온 자리가 버려져 검게만 보이던 것)
 
     init(host: WKWebView) {
         self.host = host
@@ -147,6 +148,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard vid.count == 11 else { return }
         let w = web ?? makeWeb()
         web = w
+        if let p = lastPos { place(x: p.0, y: p.1, w: p.2, h: p.3, vis: p.4, top: p.5, vh: p.6) }
         if vid == id, w.url != nil { return } // 같은 영상이면 그대로 (다시 열기)
         id = vid
         pending = []
@@ -160,6 +162,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         id = ""
         pending = []
         ready = false
+        lastPos = nil
         clip.isHidden = true
         web?.stopLoading()
         web?.removeFromSuperview() // 소리가 남지 않게 화면을 버림 (다음에 새로)
@@ -167,6 +170,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func place(x: Double, y: Double, w: Double, h: Double, vis: Bool, top: Double, vh: Double) {
+        lastPos = (x, y, w, h, vis, top, vh)
         guard let web, let host else { return }
         // 위쪽 고정 막대 밑·화면 안에서만 보이게 잘라 냄 (스크롤하면 막대 밑으로 들어감)
         let y0 = max(y, top), y1 = min(y + h, vh > 0 ? vh : Double(host.bounds.height))
@@ -222,7 +226,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         + '#player-container-id,.player-container,ytm-player,#player{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-height:none!important;min-height:0!important;margin:0!important;padding:0!important;transform:none!important;z-index:2147483646!important;background:#000!important}'
         + '#movie_player,.html5-video-player,.html5-video-container{width:100%!important;height:100%!important}'
         + '#movie_player video,.html5-main-video{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain!important}'
-        + 'ytm-mobile-topbar-renderer,.mobile-topbar-header,ytm-pivot-bar-renderer,ytm-single-column-watch-next-results-renderer,.watch-below-the-player,ytm-engagement-panel-section-list-renderer,ytm-upsell-dialog-renderer,.upsell-dialog-lightbox,ytm-consent-bump-v2-renderer{display:none!important}';
+        + 'ytm-mobile-topbar-renderer,.mobile-topbar-header,ytm-pivot-bar-renderer,ytm-single-column-watch-next-results-renderer,.watch-below-the-player,ytm-engagement-panel-section-list-renderer,ytm-upsell-dialog-renderer,.upsell-dialog-lightbox,ytm-consent-bump-v2-renderer,.fullscreen-icon,.ytp-fullscreen-button,button[aria-label*="전체 화면"],button[aria-label*="ull screen"]{display:none!important}';
       function addCss() {
         if (document.getElementById('__ywcss')) return;
         var st = document.createElement('style'); st.id = '__ywcss'; st.textContent = css;
