@@ -147,7 +147,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         cfg.allowsPictureInPictureMediaPlayback = true // 작은 창(PIP)도 (12-25 사용자)
         cfg.websiteDataStore = .default()
         cfg.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
-        if #available(iOS 16.4, *) { cfg.preferences.isElementFullscreenEnabled = true }
+        if #available(iOS 16.4, *) { cfg.preferences.isElementFullscreenEnabled = false } // 전체보기는 TubeDeck 이 (12-25: 유튜브가 돌릴 때 스스로 켠 전체 화면이 반쯤 걸치고 조작이 안 보이던 것)
         let ucc = WKUserContentController()
         AdBlock.install(ucc)
         ucc.addUserScript(WKUserScript(source: YwOverlay.pageJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -253,6 +253,14 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
     static let pageJS = #"""
     (function () {
       if (window.__yw) return;
+      // 유튜브 화면이 스스로 전체 화면을 켜지 못하게 (폰을 돌리면 자동으로 켬) — 전체보기는 TubeDeck 이 앱을 돌려서
+      try {
+        var noFs = function () { return Promise.resolve(); };
+        Element.prototype.requestFullscreen = noFs; Element.prototype.webkitRequestFullscreen = function () { }; Element.prototype.webkitRequestFullScreen = function () { };
+        HTMLVideoElement.prototype.webkitEnterFullscreen = function () { }; HTMLVideoElement.prototype.webkitEnterFullScreen = function () { };
+        Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: function () { return false; } });
+        Object.defineProperty(Document.prototype, 'webkitFullscreenEnabled', { get: function () { return false; } });
+      } catch (e) { }
       var post = function (o) { try { webkit.messageHandlers.yw.postMessage(o); } catch (e) { } };
       var startId = (location.search.match(/[?&]v=([\w-]{11})/) || [])[1] || '';
       // ---- 영상만 꽉 차게, 유튜브 화면의 조작·안내(소리 켜기 등)는 모두 숨김 ----
@@ -348,7 +356,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (!document.documentElement) return;
         var st = document.createElement('style'); st.textContent = ucss; document.documentElement.appendChild(st);
         ui = document.createElement('div'); ui.id = '__ywui';
-        ui.innerHTML = '<div class="k"><div class="top"><button data-a="pip">' + I.pip + '</button><button data-a="rot">' + I.rot + '</button><button data-a="x">' + I.x + '</button></div>'
+        ui.innerHTML = '<div class="k"><div class="top"><button data-a="rot">' + I.rot + '</button><button data-a="x">' + I.x + '</button></div>'
           + '<div class="mid"><button data-a="b10">' + I.back + '</button><button data-a="pp" class="pp">' + I.play + '</button><button data-a="f10">' + I.fwd + '</button></div>'
           + '<div class="rail" data-a="rail"><i><b></b><u></u></i></div>'
           + '<div class="bot"><button data-a="snd" class="snd">' + I.snd + '</button><span class="tm">0:00 / 0:00</span><span class="sp"></span><button data-a="gear">' + I.gear + '</button></div>'
