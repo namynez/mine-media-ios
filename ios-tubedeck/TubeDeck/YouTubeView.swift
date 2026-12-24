@@ -272,55 +272,80 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         var k = JSON.stringify(o);
         if (k !== last) { last = k; post(o); }
       }, 250);
-      // 화면 위 단추 (유튜브 화면의 조작 막대가 안 나와서 앱이 그림): 누르면 3초 동안 보임
+      // 화면 위 조작 (12-25 사용자: TubeDeck 모드와 같은 모양으로, 화면을 눌러도 멈추지 않게)
+      // 유튜브 화면의 조작은 모두 숨기고, 맨 위에 투명한 판을 깔아 터치는 모두 여기서 받음 (유튜브 페이지로 가지 않음)
       var I = {
         play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
         pause: '<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
+        back: '<svg viewBox="0 0 24 24"><path d="M11.99 5V1l-5 5 5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6h-2c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/><text x="12" y="16" font-size="6.5" text-anchor="middle" fill="white" font-family="-apple-system">10</text></svg>',
+        fwd: '<svg viewBox="0 0 24 24"><path d="M12.01 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z"/><text x="12" y="16" font-size="6.5" text-anchor="middle" fill="white" font-family="-apple-system">10</text></svg>',
         fs: '<svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>',
         pip: '<svg viewBox="0 0 24 24"><path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 1.98 2 1.98h18c1.1 0 2-.88 2-1.98V5c0-1.1-.9-2-2-2zm0 16.01H3V4.98h18v14.03z"/></svg>',
         x: '<svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>',
         rot: '<svg viewBox="0 0 24 24"><path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zM7.52 21.48C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32zM10.23 1.75 1.75 10.23c-.59.59-.59 1.54 0 2.12l9.9 9.9c.59.59 1.54.59 2.12 0l8.48-8.48c.59-.59.59-1.54 0-2.12l-9.9-9.9c-.59-.58-1.53-.58-2.12 0z"/></svg>'
       };
-      var ucss = '#__ywui{position:fixed;inset:0;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .2s;font:13px -apple-system,sans-serif;color:#fff}'
-        + '#__ywui.on{opacity:1}#__ywui.on button,#__ywui.on input{pointer-events:auto}'
-        + '#__ywui:before{content:"";position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,0) 30%,rgba(0,0,0,0) 60%,rgba(0,0,0,.55))}'
-        + '#__ywui button{position:absolute;border:0;background:rgba(0,0,0,.45);border-radius:50%;width:40px;height:40px;display:flex;align-items:center;justify-content:center;padding:0}'
-        + '#__ywui svg{width:24px;height:24px;fill:#fff}'
-        + '#__ywui .pp{left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px}#__ywui .pp svg{width:38px;height:38px}'
-        + '#__ywui .pip{right:58px;bottom:12px}#__ywui.full .pip{right:12px}#__ywui .fs{right:10px;bottom:12px}#__ywui .x{right:12px;top:max(12px,env(safe-area-inset-top))}#__ywui .rot{right:60px;top:max(12px,env(safe-area-inset-top))}'
-        + '#__ywui .bar{position:absolute;left:12px;right:108px;bottom:18px;display:flex;align-items:center;gap:8px}'
-        + '#__ywui .tm{white-space:nowrap;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px #000}'
-        + '#__ywui input{flex:1;accent-color:#ff3d3d}'
-        + '#__ywui:not(.full) .x,#__ywui:not(.full) .rot{display:none}#__ywui.full .fs{display:none}#__ywui.full .bar{right:60px}';
-      var ui = null, hideT = 0, drag = false;
+      var ucss = '.player-controls-container,.player-controls-content,.player-controls-background,.player-controls-top,.player-controls-middle,.player-controls-bottom,ytm-custom-control,.ytm-autonav-bar,.ytp-chrome-bottom,.ytp-chrome-top,.ytp-gradient-bottom,.ytp-gradient-top,.ytp-large-play-button,.ytp-pause-overlay,.ytp-ce-element,.ytp-endscreen-content,.ytp-cued-thumbnail-overlay,.player-controls-middle-core-buttons,.ytmClippableProgressBar,.ytProgressBarLineHost{display:none!important}'
+        + '#__ywui{position:fixed;inset:0;z-index:2147483647;font:13px -apple-system,sans-serif;color:#fff;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}'
+        + '#__ywui .k{position:absolute;inset:0;opacity:0;transition:opacity .2s;pointer-events:none;background:linear-gradient(rgba(0,0,0,.4),rgba(0,0,0,0) 28%,rgba(0,0,0,0) 62%,rgba(0,0,0,.6))}'
+        + '#__ywui.on .k{opacity:1;pointer-events:auto}'
+        + '#__ywui button{border:0;background:transparent;padding:0;display:flex;align-items:center;justify-content:center;color:#fff}'
+        + '#__ywui svg{fill:#fff;width:24px;height:24px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}'
+        + '#__ywui .mid{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);display:flex;justify-content:center;align-items:center;gap:44px}'
+        + '#__ywui .mid button{width:52px;height:52px;border-radius:50%;background:rgba(0,0,0,.35)}#__ywui .mid svg{width:30px;height:30px}'
+        + '#__ywui .mid .pp{width:68px;height:68px}#__ywui .mid .pp svg{width:42px;height:42px}'
+        + '#__ywui .bot{position:absolute;left:0;right:0;bottom:0;padding:0 8px 8px 14px;display:flex;align-items:center;gap:6px}'
+        + '#__ywui .tm{white-space:nowrap;font-variant-numeric:tabular-nums;font-size:12px;text-shadow:0 1px 2px #000;min-width:86px}'
+        + '#__ywui .sp{flex:1}#__ywui .bot button{width:40px;height:40px}'
+        + '#__ywui .rail{position:absolute;left:14px;right:14px;bottom:50px;height:24px;display:flex;align-items:center}'
+        + '#__ywui .rail i{position:relative;display:block;width:100%;height:3px;border-radius:2px;background:rgba(255,255,255,.3)}'
+        + '#__ywui .rail b{position:absolute;left:0;top:0;bottom:0;background:#ff3d3d;border-radius:2px}'
+        + '#__ywui .rail u{position:absolute;top:50%;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border-radius:50%;background:#ff3d3d}'
+        + '#__ywui .top{position:absolute;top:max(8px,env(safe-area-inset-top));right:8px;display:flex;gap:6px}#__ywui .top button{width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.35)}'
+        + '#__ywui:not(.full) .top{display:none}#__ywui.full .fs{display:none}';
+      var ui = null, hideT = 0, drag = null;
       function fmt(t) { t = Math.max(0, Math.floor(t || 0)); var h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s; }
       function vid() { return document.querySelector('#movie_player video, video'); }
-      function show() { if (!ui) return; ui.classList.add('on'); clearTimeout(hideT); hideT = setTimeout(function () { if (!drag) ui.classList.remove('on'); }, 3000); }
+      function show(keep) { if (!ui) return; ui.classList.add('on'); clearTimeout(hideT); if (!keep) hideT = setTimeout(function () { var v = vid(); if (!drag && v && !v.paused) ui.classList.remove('on'); }, 3000); }
+      function q(sel) { return ui.querySelector(sel); }
       function mkUi() {
-        if (ui || !document.body) return;
-        var st = document.createElement('style'); st.textContent = ucss; document.head.appendChild(st);
+        if (ui) { if (!ui.isConnected) document.documentElement.appendChild(ui); return; }
+        var st = document.createElement('style'); st.textContent = ucss; document.documentElement.appendChild(st);
         ui = document.createElement('div'); ui.id = '__ywui';
-        ui.innerHTML = '<button class="pp">' + I.play + '</button><div class="bar"><span class="tm">0:00</span><input type="range" min="0" max="1000" value="0"></div><button class="pip">' + I.pip + '</button><button class="fs">' + I.fs + '</button><button class="rot">' + I.rot + '</button><button class="x">' + I.x + '</button>';
-        document.body.appendChild(ui);
-        var sk = ui.querySelector('input');
-        ui.querySelector('.pp').onclick = function (e) { e.stopPropagation(); var v = vid(); if (v) { if (v.paused) v.play(); else v.pause(); } show(); };
-        ui.querySelector('.fs').onclick = function (e) { e.stopPropagation(); post({ cmd: 'fs' }); };
-        ui.querySelector('.pip').onclick = function (e) { e.stopPropagation(); if (window.__tdPip) window.__tdPip(); };
-        ui.querySelector('.x').onclick = function (e) { e.stopPropagation(); post({ cmd: 'x' }); };
-        ui.querySelector('.rot').onclick = function (e) { e.stopPropagation(); post({ cmd: 'rot' }); show(); };
-        sk.oninput = function () { drag = true; var v = vid(); if (v && v.duration) ui.querySelector('.tm').textContent = fmt(v.duration * sk.value / 1000) + ' / ' + fmt(v.duration); show(); };
-        sk.onchange = function () { drag = false; var v = vid(); if (v && v.duration) v.currentTime = v.duration * sk.value / 1000; show(); };
-        // 화면 어디를 눌러도 단추를 보임 (단추를 누른 것은 위에서 처리)
-        document.addEventListener('touchstart', function (e) { if (!e.target.closest || !e.target.closest('#__ywui button, #__ywui input')) { if (ui.classList.contains('on')) { ui.classList.remove('on'); } else show(); } }, { capture: true, passive: true });
+        ui.innerHTML = '<div class="k"><div class="top"><button class="rot">' + I.rot + '</button><button class="x">' + I.x + '</button></div>'
+          + '<div class="mid"><button class="b10">' + I.back + '</button><button class="pp">' + I.play + '</button><button class="f10">' + I.fwd + '</button></div>'
+          + '<div class="rail"><i><b></b><u></u></i></div>'
+          + '<div class="bot"><span class="tm">0:00 / 0:00</span><span class="sp"></span><button class="pip">' + I.pip + '</button><button class="fs">' + I.fs + '</button></div></div>';
+        document.documentElement.appendChild(ui);
+        var tap = function (sel, fn) { q(sel).addEventListener('click', function (e) { e.stopPropagation(); fn(); show(); }); };
+        tap('.pp', function () { var v = vid(); if (v) { if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () { }); } else v.pause(); } });
+        tap('.b10', function () { var v = vid(); if (v) v.currentTime = Math.max(0, v.currentTime - 10); });
+        tap('.f10', function () { var v = vid(); if (v && v.duration) v.currentTime = Math.min(v.duration - 0.5, v.currentTime + 10); });
+        tap('.fs', function () { post({ cmd: 'fs' }); });
+        tap('.x', function () { post({ cmd: 'x' }); });
+        tap('.rot', function () { post({ cmd: 'rot' }); });
+        tap('.pip', function () { if (window.__tdPip) window.__tdPip(); });
+        // 진행 막대: 끌어서 옮김
+        var rail = q('.rail'), at = function (e) { var r = rail.getBoundingClientRect(), x = (e.touches ? e.touches[0] : e).clientX; return Math.max(0, Math.min(1, (x - r.left) / r.width)); };
+        rail.addEventListener('touchstart', function (e) { e.stopPropagation(); drag = at(e); paint(); show(true); }, { passive: true });
+        rail.addEventListener('touchmove', function (e) { e.stopPropagation(); drag = at(e); paint(); }, { passive: true });
+        rail.addEventListener('touchend', function (e) { e.stopPropagation(); var v = vid(); if (v && v.duration && drag != null) v.currentTime = v.duration * drag; drag = null; show(); });
+        rail.addEventListener('click', function (e) { e.stopPropagation(); });
+        // 빈 곳을 누르면 조작을 보이고·숨김 (영상은 멈추지 않음)
+        ui.addEventListener('click', function (e) { if (e.target.closest('button, .rail')) return; if (ui.classList.contains('on')) { var v = vid(); if (v && !v.paused) ui.classList.remove('on'); } else show(); });
         show();
       }
+      function paint() {
+        var v = vid(); if (!ui || !v) return;
+        var d = v.duration || 0, f = drag != null ? drag : (d ? v.currentTime / d : 0);
+        q('.rail b').style.width = (f * 100) + '%'; q('.rail u').style.left = (f * 100) + '%';
+        q('.tm').textContent = fmt(d * f) + ' / ' + fmt(d);
+        q('.pp').innerHTML = v.paused ? I.play : I.pause;
+      }
       setInterval(function () {
-        mkUi(); if (!ui) return;
-        var v = vid(); if (!v) return;
-        ui.querySelector('.pp').innerHTML = v.paused ? I.play : I.pause;
-        if (!drag && v.duration) { ui.querySelector('input').value = Math.round(v.currentTime / v.duration * 1000); ui.querySelector('.tm').textContent = fmt(v.currentTime) + ' / ' + fmt(v.duration); }
-        if (v.paused && !ui.classList.contains('on')) show();
-      }, 300);
+        mkUi(); var v = vid(); if (!v) return;
+        paint();
+        if (v.paused && !ui.classList.contains('on')) show(true);
+      }, 250);
       window.__yw = {
         cmd: function (c, a) {
           if (c === 'full') { mkUi(); if (ui) ui.classList.toggle('full', !!a); return; }
