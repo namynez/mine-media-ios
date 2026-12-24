@@ -31,6 +31,7 @@ jobs:
           zip -qry "MineRemote-$V.ipa" Payload
           echo "IPA=MineRemote-$V.ipa" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
+        continue-on-error: true # 계정 보관 공간이 차도 가지 올리기는 계속 (12-24)
         with:
           name: MineRemote-ipa
           path: ios-mineremote/${{ env.IPA }}

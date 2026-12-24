@@ -52,10 +52,11 @@ jobs:
           ls -la *.ipa
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true # 계정 보관 공간이 차도 가지 올리기는 계속 (12-24)
         with:
           name: TubeDeck-ipa
           path: ios-tubedeck/${{ env.IPA }}
-          retention-days: 30
+          retention-days: 3
 
       # 한 번에 모아 받기 쉽게: 'ipa-tubedeck' 가지에 이번 IPA 만 (매번 덮어씀)
       - name: ipa 가지에 올리기
