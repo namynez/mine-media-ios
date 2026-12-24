@@ -282,6 +282,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         fs: '<svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>',
         pip: '<svg viewBox="0 0 24 24"><path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 1.98 2 1.98h18c1.1 0 2-.88 2-1.98V5c0-1.1-.9-2-2-2zm0 16.01H3V4.98h18v14.03z"/></svg>',
         x: '<svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>',
+        gear: '<svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>',
         rot: '<svg viewBox="0 0 24 24"><path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zM7.52 21.48C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32zM10.23 1.75 1.75 10.23c-.59.59-.59 1.54 0 2.12l9.9 9.9c.59.59 1.54.59 2.12 0l8.48-8.48c.59-.59.59-1.54 0-2.12l-9.9-9.9c-.59-.58-1.53-.58-2.12 0z"/></svg>'
       };
       var ucss = '.player-controls-container,.player-controls-content,.player-controls-background,.player-controls-top,.player-controls-middle,.player-controls-bottom,ytm-custom-control,.ytm-autonav-bar,.ytp-chrome-bottom,.ytp-chrome-top,.ytp-gradient-bottom,.ytp-gradient-top,.ytp-large-play-button,.ytp-pause-overlay,.ytp-ce-element,.ytp-endscreen-content,.ytp-cued-thumbnail-overlay,.player-controls-middle-core-buttons,.ytmClippableProgressBar,.ytProgressBarLineHost{display:none!important}'
@@ -301,11 +302,13 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         + '#__ywui .rail b{position:absolute;left:0;top:0;bottom:0;background:#ff3d3d;border-radius:2px}'
         + '#__ywui .rail u{position:absolute;top:50%;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border-radius:50%;background:#ff3d3d}'
         + '#__ywui .top{position:absolute;top:max(8px,env(safe-area-inset-top));right:8px;display:flex;gap:6px}#__ywui .top button{width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.35)}'
-        + '#__ywui:not(.full) .top{display:none}#__ywui.full .fs{display:none}';
+        + '#__ywui:not(.full) .top{display:none}#__ywui.full .fs{display:none}'
+        + '#__ywui .menu{position:absolute;right:8px;bottom:52px;min-width:190px;max-height:calc(100% - 64px);overflow:auto;background:rgba(28,28,30,.96);border-radius:12px;padding:6px 0;display:none;pointer-events:auto;font-size:14px}'
+        + '#__ywui .menu.on{display:block}#__ywui .menu div{padding:10px 16px;display:flex;justify-content:space-between;gap:16px}#__ywui .menu div.h{opacity:.6;font-size:12px;padding:8px 16px 4px}#__ywui .menu div.sel{color:#ff6b6b;font-weight:600}';
       var ui = null, hideT = 0, drag = null;
       function fmt(t) { t = Math.max(0, Math.floor(t || 0)); var h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s; }
       function vid() { return document.querySelector('#movie_player video, video'); }
-      function show(keep) { if (!ui) return; ui.classList.add('on'); clearTimeout(hideT); if (!keep) hideT = setTimeout(function () { var v = vid(); if (!drag && v && !v.paused) ui.classList.remove('on'); }, 3000); }
+      function show(keep) { if (!ui) return; ui.classList.add('on'); clearTimeout(hideT); if (!keep) hideT = setTimeout(function () { var v = vid(), m = ui.querySelector('.menu.on'); if (!drag && !m && v && !v.paused) ui.classList.remove('on'); }, 3000); }
       function q(sel) { return ui.querySelector(sel); }
       function mkUi() {
         if (ui) { if (!ui.isConnected) document.documentElement.appendChild(ui); return; }
@@ -314,7 +317,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         ui.innerHTML = '<div class="k"><div class="top"><button class="rot">' + I.rot + '</button><button class="x">' + I.x + '</button></div>'
           + '<div class="mid"><button class="b10">' + I.back + '</button><button class="pp">' + I.play + '</button><button class="f10">' + I.fwd + '</button></div>'
           + '<div class="rail"><i><b></b><u></u></i></div>'
-          + '<div class="bot"><span class="tm">0:00 / 0:00</span><span class="sp"></span><button class="pip">' + I.pip + '</button><button class="fs">' + I.fs + '</button></div></div>';
+          + '<div class="bot"><span class="tm">0:00 / 0:00</span><span class="sp"></span><button class="gear">' + I.gear + '</button><button class="pip">' + I.pip + '</button><button class="fs">' + I.fs + '</button></div></div>';
         document.documentElement.appendChild(ui);
         var tap = function (sel, fn) { q(sel).addEventListener('click', function (e) { e.stopPropagation(); fn(); show(); }); };
         tap('.pp', function () { var v = vid(); if (v) { if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () { }); } else v.pause(); } });
@@ -324,6 +327,39 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         tap('.x', function () { post({ cmd: 'x' }); });
         tap('.rot', function () { post({ cmd: 'rot' }); });
         tap('.pip', function () { if (window.__tdPip) window.__tdPip(); });
+        // ⚙ 재생 속도·화질·자막 (유튜브 플레이어의 메뉴가 숨겨져 있어서)
+        var menu = document.createElement('div'); menu.className = 'menu'; q('.k').appendChild(menu);
+        var mp = function () { return document.getElementById('movie_player'); };
+        var QN = { highres: '4K+', hd2160: '2160p', hd1440: '1440p', hd1080: '1080p', hd720: '720p', large: '480p', medium: '360p', small: '240p', tiny: '144p', auto: '자동' };
+        function openMenu(page) {
+          var v = vid(), p = mp(), h = '';
+          if (page === 'speed') {
+            h += '<div class="h">재생 속도</div>';
+            [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].forEach(function (r) { h += '<div data-r="' + r + '" class="' + (v && v.playbackRate === r ? 'sel' : '') + '">' + (r === 1 ? '보통' : r + 'x') + '</div>'; });
+          } else if (page === 'q') {
+            var L = []; try { L = p.getAvailableQualityLevels() || []; } catch (e) { }
+            var cur = ''; try { cur = p.getPlaybackQuality(); } catch (e) { }
+            h += '<div class="h">화질</div>';
+            if (!L.length) h += '<div>이 영상은 화질을 고를 수 없어요</div>';
+            L.forEach(function (x) { h += '<div data-q="' + x + '" class="' + (x === cur ? 'sel' : '') + '">' + (QN[x] || x) + '</div>'; });
+          } else {
+            var cur2 = ''; try { cur2 = p.getPlaybackQuality(); } catch (e) { }
+            h += '<div data-p="speed">재생 속도<span>' + (v && v.playbackRate !== 1 ? v.playbackRate + 'x' : '보통') + '</span></div>';
+            h += '<div data-p="q">화질<span>' + (QN[cur2] || cur2 || '자동') + '</span></div>';
+            h += '<div data-c="1">자막<span>켜기/끄기</span></div>';
+          }
+          menu.innerHTML = h; menu.classList.add('on'); show(true);
+        }
+        tap('.gear', function () { if (menu.classList.contains('on')) menu.classList.remove('on'); else openMenu(''); });
+        menu.addEventListener('click', function (e) {
+          e.stopPropagation(); var d = e.target.closest('div'); if (!d) return;
+          var v = vid(), p = mp();
+          if (d.dataset.p) return openMenu(d.dataset.p);
+          if (d.dataset.r && v) v.playbackRate = +d.dataset.r;
+          if (d.dataset.q && p) { try { p.setPlaybackQualityRange(d.dataset.q, d.dataset.q); } catch (x) { } try { p.setPlaybackQuality(d.dataset.q); } catch (x) { } }
+          if (d.dataset.c && p) { try { if (p.toggleSubtitles) p.toggleSubtitles(); else { p.loadModule('captions'); } } catch (x) { } }
+          if (d.dataset.r || d.dataset.q || d.dataset.c) { menu.classList.remove('on'); show(); }
+        });
         // 진행 막대: 끌어서 옮김
         var rail = q('.rail'), at = function (e) { var r = rail.getBoundingClientRect(), x = (e.touches ? e.touches[0] : e).clientX; return Math.max(0, Math.min(1, (x - r.left) / r.width)); };
         rail.addEventListener('touchstart', function (e) { e.stopPropagation(); drag = at(e); paint(); show(true); }, { passive: true });
@@ -331,7 +367,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         rail.addEventListener('touchend', function (e) { e.stopPropagation(); var v = vid(); if (v && v.duration && drag != null) v.currentTime = v.duration * drag; drag = null; show(); });
         rail.addEventListener('click', function (e) { e.stopPropagation(); });
         // 빈 곳을 누르면 조작을 보이고·숨김 (영상은 멈추지 않음)
-        ui.addEventListener('click', function (e) { if (e.target.closest('button, .rail')) return; if (ui.classList.contains('on')) { var v = vid(); if (v && !v.paused) ui.classList.remove('on'); } else show(); });
+        ui.addEventListener('click', function (e) { if (e.target.closest('button, .rail, .menu')) return; var mo = ui.querySelector('.menu.on'); if (mo) { mo.classList.remove('on'); show(); return; } if (ui.classList.contains('on')) { var v = vid(); if (v && !v.paused) ui.classList.remove('on'); } else show(); });
         show();
       }
       function paint() {
