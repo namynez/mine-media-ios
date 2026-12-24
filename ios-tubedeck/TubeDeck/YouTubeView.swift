@@ -70,7 +70,7 @@ enum AdBlock {
         if (document.getElementById('__tdpip')) return;
         var b = document.createElement('button'); b.id = '__tdpip'; b.textContent = '작은 창(PIP)으로 보기';
         b.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483647;padding:12px 18px;border:0;border-radius:22px;background:rgba(0,0,0,.75);color:#fff;font:600 15px -apple-system,sans-serif';
-        b.onclick = function (ev) { ev.stopPropagation(); try { v.webkitSetPresentationMode('picture-in-picture'); } catch (e) { } b.remove(); };
+        b.onclick = function (ev) { ev.stopPropagation(); try { v.removeAttribute('disablepictureinpicture'); v.webkitSetPresentationMode('picture-in-picture'); } catch (e) { } b.remove(); };
         (document.body || document.documentElement).appendChild(b);
         setTimeout(function () { b.remove(); }, 5000);
       }
@@ -78,7 +78,8 @@ enum AdBlock {
         var v = document.querySelector('video');
         if (!v || !v.webkitSetPresentationMode) return;
         var on = v.webkitPresentationMode === 'picture-in-picture';
-        try { v.webkitSetPresentationMode(on ? 'inline' : 'picture-in-picture'); } catch (e) { }
+        try { v.removeAttribute('disablepictureinpicture'); v.disablePictureInPicture = false; } catch (e) { } // 유튜브가 막아 둔 것
+        try { v.webkitSetPresentationMode(on ? 'inline' : 'picture-in-picture'); } catch (e) { try { if (!on && v.requestPictureInPicture) v.requestPictureInPicture(); } catch (x) { } }
         if (!on) setTimeout(function () { if (v.webkitPresentationMode !== 'picture-in-picture') pipAsk(v); }, 700);
       };
       window.addEventListener('message', function (e) { var d = e.data; if (d && d.td === 'pip') window.__tdPip(); });
@@ -282,11 +283,13 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         fs: '<svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>',
         pip: '<svg viewBox="0 0 24 24"><path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 1.98 2 1.98h18c1.1 0 2-.88 2-1.98V5c0-1.1-.9-2-2-2zm0 16.01H3V4.98h18v14.03z"/></svg>',
         x: '<svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>',
+        snd: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>',
+        mute: '<svg viewBox="0 0 24 24"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/></svg>',
         gear: '<svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>',
         rot: '<svg viewBox="0 0 24 24"><path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zM7.52 21.48C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32zM10.23 1.75 1.75 10.23c-.59.59-.59 1.54 0 2.12l9.9 9.9c.59.59 1.54.59 2.12 0l8.48-8.48c.59-.59.59-1.54 0-2.12l-9.9-9.9c-.59-.58-1.53-.58-2.12 0z"/></svg>'
       };
       var ucss = '.player-controls-container,.player-controls-content,.player-controls-background,.player-controls-top,.player-controls-middle,.player-controls-bottom,ytm-custom-control,.ytm-autonav-bar,.ytp-chrome-bottom,.ytp-chrome-top,.ytp-gradient-bottom,.ytp-gradient-top,.ytp-large-play-button,.ytp-pause-overlay,.ytp-ce-element,.ytp-endscreen-content,.ytp-cued-thumbnail-overlay,.player-controls-middle-core-buttons,.ytmClippableProgressBar,.ytProgressBarLineHost{display:none!important}'
-        + '#__ywui{position:fixed;inset:0;z-index:2147483647;font:13px -apple-system,sans-serif;color:#fff;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}'
+        + '#__ywui{cursor:pointer;position:fixed;inset:0;z-index:2147483647;font:13px -apple-system,sans-serif;color:#fff;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}'
         + '#__ywui .k{position:absolute;inset:0;opacity:0;transition:opacity .2s;pointer-events:none;background:linear-gradient(rgba(0,0,0,.4),rgba(0,0,0,0) 28%,rgba(0,0,0,0) 62%,rgba(0,0,0,.6))}'
         + '#__ywui.on .k{opacity:1;pointer-events:auto}'
         + '#__ywui button{border:0;background:transparent;padding:0;display:flex;align-items:center;justify-content:center;color:#fff}'
@@ -294,7 +297,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         + '#__ywui .mid{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);display:flex;justify-content:center;align-items:center;gap:44px}'
         + '#__ywui .mid button{width:52px;height:52px;border-radius:50%;background:rgba(0,0,0,.35)}#__ywui .mid svg{width:30px;height:30px}'
         + '#__ywui .mid .pp{width:68px;height:68px}#__ywui .mid .pp svg{width:42px;height:42px}'
-        + '#__ywui .bot{position:absolute;left:0;right:0;bottom:0;padding:0 8px 8px 14px;display:flex;align-items:center;gap:6px}'
+        + '#__ywui .bot{position:absolute;left:0;right:0;bottom:0;padding:0 8px 8px 4px;display:flex;align-items:center;gap:6px}'
         + '#__ywui .tm{white-space:nowrap;font-variant-numeric:tabular-nums;font-size:12px;text-shadow:0 1px 2px #000;min-width:86px}'
         + '#__ywui .sp{flex:1}#__ywui .bot button{width:40px;height:40px}'
         + '#__ywui .rail{position:absolute;left:14px;right:14px;bottom:50px;height:24px;display:flex;align-items:center}'
@@ -305,7 +308,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         + '#__ywui:not(.full) .top{display:none}#__ywui.full .fs{display:none}'
         + '#__ywui .menu{position:absolute;right:8px;bottom:52px;min-width:190px;max-height:calc(100% - 64px);overflow:auto;background:rgba(28,28,30,.96);border-radius:12px;padding:6px 0;display:none;pointer-events:auto;font-size:14px}'
         + '#__ywui .menu.on{display:block}#__ywui .menu div{padding:10px 16px;display:flex;justify-content:space-between;gap:16px}#__ywui .menu div.h{opacity:.6;font-size:12px;padding:8px 16px 4px}#__ywui .menu div.sel{color:#ff6b6b;font-weight:600}';
-      var ui = null, hideT = 0, drag = null;
+      var ui = null, hideT = 0, drag = null, userMuted = false;
       function fmt(t) { t = Math.max(0, Math.floor(t || 0)); var h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s; }
       function vid() { return document.querySelector('#movie_player video, video'); }
       function show(keep) { if (!ui) return; ui.classList.add('on'); clearTimeout(hideT); if (!keep) hideT = setTimeout(function () { var v = vid(), m = ui.querySelector('.menu.on'); if (!drag && !m && v && !v.paused) ui.classList.remove('on'); }, 3000); }
@@ -314,19 +317,19 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (ui) { if (!ui.isConnected) document.documentElement.appendChild(ui); return; }
         var st = document.createElement('style'); st.textContent = ucss; document.documentElement.appendChild(st);
         ui = document.createElement('div'); ui.id = '__ywui';
-        ui.innerHTML = '<div class="k"><div class="top"><button class="rot">' + I.rot + '</button><button class="x">' + I.x + '</button></div>'
+        ui.innerHTML = '<div class="k"><div class="top"><button class="pip">' + I.pip + '</button><button class="rot">' + I.rot + '</button><button class="x">' + I.x + '</button></div>'
           + '<div class="mid"><button class="b10">' + I.back + '</button><button class="pp">' + I.play + '</button><button class="f10">' + I.fwd + '</button></div>'
           + '<div class="rail"><i><b></b><u></u></i></div>'
-          + '<div class="bot"><span class="tm">0:00 / 0:00</span><span class="sp"></span><button class="gear">' + I.gear + '</button><button class="pip">' + I.pip + '</button><button class="fs">' + I.fs + '</button></div></div>';
+          + '<div class="bot"><button class="snd">' + I.snd + '</button><span class="tm">0:00 / 0:00</span><span class="sp"></span><button class="gear">' + I.gear + '</button></div></div>';
         document.documentElement.appendChild(ui);
         var tap = function (sel, fn) { q(sel).addEventListener('click', function (e) { e.stopPropagation(); fn(); show(); }); };
         tap('.pp', function () { var v = vid(); if (v) { if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () { }); } else v.pause(); } });
         tap('.b10', function () { var v = vid(); if (v) v.currentTime = Math.max(0, v.currentTime - 10); });
         tap('.f10', function () { var v = vid(); if (v && v.duration) v.currentTime = Math.min(v.duration - 0.5, v.currentTime + 10); });
-        tap('.fs', function () { post({ cmd: 'fs' }); });
         tap('.x', function () { post({ cmd: 'x' }); });
         tap('.rot', function () { post({ cmd: 'rot' }); });
         tap('.pip', function () { if (window.__tdPip) window.__tdPip(); });
+        tap('.snd', function () { var v = vid(); if (v) { v.muted = !v.muted; userMuted = v.muted; } });
         // ⚙ 재생 속도·화질·자막 (유튜브 플레이어의 메뉴가 숨겨져 있어서)
         var menu = document.createElement('div'); menu.className = 'menu'; q('.k').appendChild(menu);
         var mp = function () { return document.getElementById('movie_player'); };
@@ -376,9 +379,13 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         q('.rail b').style.width = (f * 100) + '%'; q('.rail u').style.left = (f * 100) + '%';
         q('.tm').textContent = fmt(d * f) + ' / ' + fmt(d);
         q('.pp').innerHTML = v.paused ? I.play : I.pause;
+        q('.snd').innerHTML = v.muted ? I.mute : I.snd;
       }
       setInterval(function () {
         mkUi(); var v = vid(); if (!v) return;
+        // 유튜브 모바일 화면은 소리 없이 자동 재생 → 사용자가 끈 게 아니면 소리를 켬
+        var pl0 = document.querySelector('.html5-video-player');
+        if (!userMuted && v.muted && !v.paused && !(pl0 && pl0.classList.contains('ad-showing'))) v.muted = false;
         paint();
         if (v.paused && !ui.classList.contains('on')) show(true);
       }, 250);
