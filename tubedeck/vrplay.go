@@ -58,6 +58,9 @@ func vrPlayer(ctx context.Context, id string, auth bool) (map[string]any, error)
 			req.Header.Set("Cookie", visitorCookie)
 		}
 	}
+	if err := ytPlayerGate(ctx); err != nil {
+		return nil, err
+	}
 	resp, err := httpc.Do(req)
 	if err != nil {
 		return nil, err
@@ -76,22 +79,25 @@ func vrResolve(id string) (*resolved, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	t0 := time.Now()
-	var chapters []map[string]any
+	// 챕터: 바로 전 빠른 길에서 받아 둔 것이 있으면 그것으로 (같은 요청을 두 번 하지 않음)
+	chapters, have := chapGet(id)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		if have {
+			return
+		}
 		if j, err := itPost(ctx, "next", map[string]any{"videoId": id}, false); err == nil {
 			chapters = parseChapters(j)
+			chapPut(id, chapters)
 		}
 	}()
-	first := botFirstOn()
+	first := useLogin() // 로그인 정보 함께 보내기
 	j, err := vrPlayer(ctx, id, first)
 	st := jstr(j, "playabilityStatus", "status")
-	if err == nil && !first && st == "LOGIN_REQUIRED" && isBotMsg(jstr(j, "playabilityStatus", "reason")) && loggedIn() && botLoginFor(id) {
-		if j2, e2 := vrPlayer(ctx, id, true); e2 == nil && jstr(j2, "playabilityStatus", "status") == "OK" {
-			j, st = j2, "OK"
-			botFirstStart("막힘 → 로그인으로 열림 (VR)")
-		}
+	if first && (err != nil || (st != "OK" && st != "LOGIN_REQUIRED")) { // 로그인이 만료됐을 수 있음
+		j, err = vrPlayer(ctx, id, false)
+		st = jstr(j, "playabilityStatus", "status")
 	}
 	<-done
 	if err != nil {
@@ -99,6 +105,9 @@ func vrResolve(id string) (*resolved, error) {
 	}
 	if st != "OK" {
 		reason := jstr(j, "playabilityStatus", "reason")
+		if st == "LOGIN_REQUIRED" && isBotMsg(reason) {
+			ytNoteBot("VR " + id)
+		}
 		logf("vr %s: status=%s reason=%s", id, st, reason)
 		return nil, errors.New(friendlyYTError(st + " " + reason))
 	}

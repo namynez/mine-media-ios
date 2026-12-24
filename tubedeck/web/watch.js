@@ -119,10 +119,11 @@ const Watch = {
     const list = q.get('list');
     const t = q.get('t') ? +q.get('t') : null;
     const theater = !!S.theater;
+    if (v.contains(p.el)) YtFrame.move(document.body, p.el); // 화면을 새로 그려도 영상 칸(공식 플레이어)은 살려 둠
     v.innerHTML = `<div class="watch${theater ? ' theater' : ''}"><div class="wPlayerSlot"></div><div class="wInfo"></div><div class="wSide"></div></div>`;
     const slot = this.slot = v.querySelector('.wPlayerSlot');
     this.undock();
-    slot.appendChild(p.el);
+    YtFrame.move(slot, p.el); // 공식 플레이어(브라우저 모드)가 처음부터 다시 불리지 않게
     p.el.focus({ preventScroll: true });
     const same = this.cur === id && p.info && !p.$('.err').classList.contains('on');
     if (this.cur !== id) { this.mbr = null; this.joinShown = null; }
@@ -310,19 +311,19 @@ const Watch = {
       const p = this.player;
       popMenu(r.right - 260, r.bottom + 6, [
         { icon: 'notes', label: '대본 보기', fn: () => { Transcript.mount($('.wSide'), p); $('#main').scrollTo({ top: 0, behavior: 'smooth' }); } },
-        { icon: 'headphones', label: S.audioOnly ? '영상 다시 보기' : '소리만 듣기', fn: () => p.toggleAudioOnly() },
-        { icon: 'replay', label: p.ab ? '구간 반복 해제' : '구간 반복 (A-B) 시작', k: 'R', fn: () => { if (p.ab) { p.ab = null; p.renderRail(); p.toastIn('구간 반복 해제'); } else p.abStep(); } },
-        { icon: 'camera', label: '지금 장면 저장', k: 'S', fn: () => p.snapshot() },
+        { td: 1, icon: 'headphones', label: S.audioOnly ? '영상 다시 보기' : '소리만 듣기', fn: () => p.toggleAudioOnly() },
+        { td: p.fr || (p.eng && p.eng.yw) ? 0 : 1, icon: 'replay', label: p.ab ? '구간 반복 해제' : '구간 반복 (A-B) 시작', k: 'R', fn: () => { if (p.ab) { p.ab = null; p.renderRail(); p.toastIn('구간 반복 해제'); } else p.abStep(); } },
+        { td: 1, icon: 'camera', label: '지금 장면 저장', k: 'S', fn: () => p.snapshot() },
         w.live ? null : Offline.item(it, { title: w.title, channel: w.channel, duration: it.duration || (p.duration() ? fmtTime(p.duration()) : '') }),
         { icon: 'playlist', label: '재생목록에 저장…', fn: () => saveToListDialog(it) },
-        { icon: 'deck', label: '멀티뷰에 추가', fn: () => this.addToDeck() },
+        { td: 1, icon: 'deck', label: '멀티뷰에 추가', fn: () => this.addToDeck() },
         Offline.exportItem(Object.assign({}, it, { title: w.title })),
         '-',
         // 안드로이드: 공유 버튼은 기기 공유 화면이라, 주소 복사는 여기서 바로
         window.TDAndroid ? { icon: 'link', label: '영상 주소 복사', fn: () => copyText('https://youtu.be/' + w.id) } : null,
         { icon: 'open', label: '유튜브에서 열기', fn: () => window.open(`https://www.youtube.com/watch?v=${w.id}&t=${Math.floor(this.player.v.currentTime)}s`, '_blank') },
-        { icon: 'pip', label: 'PIP 작은 창으로 보기', fn: () => this.player.togglePiP() },
-        { icon: 'chart', label: '재생 정보', fn: () => this.player.toggleStats() },
+        { td: 1, icon: 'pip', label: 'PIP 작은 창으로 보기', fn: () => this.player.togglePiP() },
+        { td: !this.player.fr ? 1 : 0, icon: 'chart', label: '재생 정보', fn: () => this.player.toggleStats() },
         { icon: 'refresh', label: '다시 불러오기', fn: () => this.player.load(this.player.meta, { start: this.player.v.currentTime }) },
         { icon: 'block', label: '이 채널 추천에서 숨기기', fn: () => blockChannel({ channelId: w.channelId, channel: w.channel }) },
       ].filter(Boolean));
@@ -498,7 +499,7 @@ const Watch = {
     if (toDeck || !want || !p.meta || p.$('.err').classList.contains('on')) { this.close(); return; }
     this.saveHist(true);
     Chat.stop();
-    $('#dock .dslot').appendChild(p.el);
+    YtFrame.move($('#dock .dslot'), p.el);
     $('#dock').classList.add('on');
     this.docked = true;
     // 지난번 크기·자리로

@@ -85,6 +85,7 @@ var (
 	resCache   = map[string]*resolved{}
 	resPending = map[string]chan struct{}{}
 	resErr     = map[string]error{}
+	resErrAt   = map[string]time.Time{} // 실패한 영상: 2분 동안은 다시 묻지 않고 같은 오류 (되풀이 요청 막기)
 	resSem     = make(chan struct{}, 4) // 동시에 yt-dlp 4개까지
 )
 
@@ -101,6 +102,10 @@ func getResolved(ctx context.Context, id string, force bool) (*resolved, error) 
 		if r := resCache[id]; r != nil && !force && time.Now().Before(r.expires) {
 			resMu.Unlock()
 			return r, nil
+		}
+		if e := resErr[id]; e != nil && time.Since(resErrAt[id]) < 2*time.Minute && (!force || ytBotRecent(2*time.Minute)) {
+			resMu.Unlock()
+			return nil, e
 		}
 		if ch, ok := resPending[id]; ok {
 			resMu.Unlock()
@@ -131,8 +136,10 @@ func getResolved(ctx context.Context, id string, force bool) (*resolved, error) 
 		if err == nil {
 			resCache[id] = r
 			delete(resErr, id)
+			delete(resErrAt, id)
 		} else {
 			resErr[id] = err
+			resErrAt[id] = time.Now()
 		}
 		resMu.Unlock()
 		close(ch)
@@ -165,13 +172,16 @@ func runResolve(id string) (*resolved, error) {
 	defer func() { <-resSem }()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
+	if err := ytPlayerGate(ctx); err != nil {
+		return nil, err
+	}
 	t0 := time.Now()
 	args := []string{"-J", "--no-playlist", "--skip-download", "--no-check-formats", "https://www.youtube.com/watch?v=" + id}
 	var stderr strings.Builder
 	var out []byte
 	var err error
 	usedCookies := false
-	if botFirstOn() { // 로그인 먼저 모드: 처음부터 로그인 정보로
+	if useLogin() { // 로그인 정보 함께 보내기: 처음부터 로그인 정보로
 		if cf, cerr := writeYtCookies(); cerr == nil {
 			cmd := ytCmd(ctx, append([]string{"--cookies", cf}, args...)...)
 			cmd.Stderr = &stderr
@@ -185,25 +195,23 @@ func runResolve(id string) (*resolved, error) {
 		cmd.Stderr = &stderr
 		out, err = cmd.Output()
 	}
-	if err != nil && !usedCookies && (isMembersMsg(stderr.String()) || (isBotMsg(stderr.String()) && botLoginFor(id))) && loggedIn() {
-		// 봇 확인으로 막힘(12-23 사용자 결정): 사용자가 로그인한 구글 계정으로 한 번 더
+	if err != nil && !usedCookies && isMembersMsg(stderr.String()) && loggedIn() {
 		// 채널 회원 전용 영상: 로그인한 계정(멤버십 가입)으로 한 번 더. 로그인 정보는 이번 실행 동안만 임시 파일로 넘기고 바로 지움
-		wasBot := !isMembersMsg(stderr.String())
 		if cf, cerr := writeYtCookies(); cerr == nil {
-			logf("resolve %s: 회원 전용·봇 확인 → 로그인 정보로 다시", id)
+			logf("resolve %s: 회원 전용 → 로그인 정보로 다시", id)
 			cmd := ytCmd(ctx, append([]string{"--cookies", cf}, args...)...)
 			stderr.Reset()
 			cmd.Stderr = &stderr
 			out, err = cmd.Output()
 			os.Remove(cf)
-			if err == nil && wasBot {
-				botFirstStart("yt-dlp 막힘 → 로그인으로 열림")
-			}
 		}
 	}
 	if err != nil {
 		msg := lastErrLine(stderr.String())
 		logf("resolve %s failed: %v %s", id, err, msg)
+		if isBotMsg(msg) {
+			ytNoteBot("yt-dlp " + id)
+		}
 		return nil, errors.New(friendlyYTError(msg))
 	}
 	var info ytInfo
@@ -272,8 +280,8 @@ func friendlyYTError(msg string) string {
 	case strings.Contains(l, "video unavailable") || strings.Contains(l, "removed"):
 		return "볼 수 없는 영상입니다(삭제되었거나 비공개)"
 	case strings.Contains(l, "sign in to confirm you") && strings.Contains(l, "bot"), strings.Contains(l, "login_required"):
-		if !botLoginOn() {
-			return "유튜브가 이 기기에 로그인으로 확인해 달라고 합니다. 영상 ⚙ › '로그인 계정으로 다시 불러오기'(이번만) 또는 설정 › '봇 확인 때 로그인 계정으로 다시'(늘)"
+		if !loginSendOn() {
+			return "유튜브가 이 기기에 로그인으로 확인해 달라고 합니다. 설정 › '로그인 정보 함께 보내기'를 켜면 로그인한 구글 계정으로 열어요"
 		}
 		if !loggedIn() {
 			return notLoggedBotMsg()
@@ -560,7 +568,7 @@ func registerStreamHandlers(mux *http.ServeMux) {
 				err error
 			}
 			ch := make(chan fres, 1)
-			go func() { o, e := fastPlayInfo(fctx, id); ch <- fres{o, e} }()
+			go func() { o, e := fastPlayInfo(asPrep(fctx), id); ch <- fres{o, e} }()
 			var out map[string]any
 			var err error
 			select {
@@ -585,20 +593,7 @@ func registerStreamHandlers(mux *http.ServeMux) {
 			writeJSON(w, out)
 			return
 		}
-		if r.URL.Query().Get("login") == "1" { // 영상 메뉴 '로그인 계정으로 다시 불러오기': 이번 한 번
-			if !loggedIn() {
-				writeErr(w, 409, errors.New(notLoggedBotMsg()))
-				return
-			}
-			botOnce.Store(id, time.Now())
-			defer botOnce.Delete(id)
-			botFirstStart("영상 메뉴 '로그인 계정으로 다시 불러오기'") // 12-24 사용자: 누르면 24시간 유지
-			resMu.Lock()
-			delete(resCache, id)
-			delete(resErr, id)
-			resMu.Unlock()
-		}
-		if r.URL.Query().Get("fresh") == "1" || r.URL.Query().Get("login") == "1" { // [다시 시도]: 막혔던 기록을 지우고 처음부터
+		if r.URL.Query().Get("fresh") == "1" && !ytBotRecent(2*time.Minute) { // [다시 시도]: 막혔던 기록을 지우고 처음부터 (봇 확인 직후에는 바로 되풀이하지 않음)
 			fastMu.Lock()
 			delete(fastBad, id)
 			fastMu.Unlock()

@@ -1,0 +1,264 @@
+import UIKit
+import WebKit
+
+// 브라우저 모드 (12-24 사용자, 아이폰): 영상은 유튜브 공식 플레이어로, 광고는 앱이 막음 (Brave 처럼).
+//  ① 광고 주소 차단 규칙 (WKContentRuleList) ② 유튜브 화면 안에서 영상 정보의 광고 항목을 지우는 작은 스크립트
+//  ③ 그래도 광고가 나오면 소리를 끄고 끝으로 넘기고 [건너뛰기]
+// 퍼가기가 막힌 영상은 YwOverlay 가 m.youtube.com 영상 페이지를 플레이어 자리에 끼워 넣고 영상만 보이게 함.
+enum AdBlock {
+    private static var list: WKContentRuleList?
+    private static var waiting: [(WKContentRuleList?) -> Void] = []
+
+    static func prepare(_ done: @escaping (WKContentRuleList?) -> Void) {
+        if let l = list { return done(l) }
+        waiting.append(done)
+        if waiting.count > 1 { return }
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "td-adblock-3", encodedContentRuleList: rules) { l, err in
+            DispatchQueue.main.async {
+                if let err { NSLog("TubeDeck 광고 차단 규칙 오류: \(err)") }
+                list = l
+                let w = waiting; waiting = []
+                w.forEach { $0(l) }
+            }
+        }
+    }
+
+    static func install(_ ucc: WKUserContentController) {
+        ucc.addUserScript(WKUserScript(source: scriptlet, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        prepare { l in if let l { ucc.add(l) } }
+    }
+
+    // 광고·광고 통계 주소 막기
+    static let rules = #"""
+    [
+     {"trigger":{"url-filter":"^https?://([^/]+\\.)?doubleclick\\.net[:/]"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^https?://([^/]+\\.)?googlesyndication\\.com[:/]"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^https?://([^/]+\\.)?googleadservices\\.com[:/]"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^https?://([^/]+\\.)?google\\.com/pagead/"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^https?://([^/]+\\.)?youtube\\.com/pagead/"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^https?://([^/]+\\.)?youtube\\.com/api/stats/ads"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^https?://([^/]+\\.)?youtube\\.com/ptracking"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^https?://([^/]+\\.)?youtube\\.com/get_midroll_"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^https?://([^/]+\\.)?youtube\\.com/youtubei/v1/player/ad_break"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":".*","if-domain":["*youtube.com","*youtube-nocookie.com"]},
+      "action":{"type":"css-display-none","selector":".ytp-ad-module, .video-ads, .ytp-ad-overlay-container, .ytp-ad-image-overlay, ytm-promoted-sparkles-web-renderer, ytm-companion-ad-renderer, ytm-promoted-video-renderer, ad-slot-renderer, ytm-ad-slot-renderer"}}
+    ]
+    """#
+
+    // 유튜브 화면(공식 플레이어 iframe·m.youtube.com) 안에서만 동작
+    static let scriptlet = #"""
+    (function () {
+      var h = location.hostname;
+      if (!/(^|\.)youtube(-nocookie)?\.com$/.test(h) || window.__tdAB) return;
+      window.__tdAB = 1;
+      var KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
+      function strip(o, d) {
+        if (!o || typeof o !== 'object' || d > 3) return;
+        for (var i = 0; i < KEYS.length; i++) if (KEYS[i] in o) { try { delete o[KEYS[i]]; } catch (e) { } }
+        if (Array.isArray(o)) { for (var j = 0; j < o.length && j < 8; j++) strip(o[j], d + 1); return; }
+        if (o.playerResponse) strip(o.playerResponse, d + 1);
+        if (o.response) strip(o.response, d + 1);
+      }
+      var jp = JSON.parse;
+      JSON.parse = function () { var r = jp.apply(this, arguments); try { strip(r, 0); } catch (e) { } return r; };
+      var rj = Response.prototype.json;
+      Response.prototype.json = function () { return rj.apply(this, arguments).then(function (r) { try { strip(r, 0); } catch (e) { } return r; }); };
+      var ipr;
+      try { Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, get: function () { return ipr; }, set: function (v) { try { strip(v, 0); } catch (e) { } ipr = v; } }); } catch (e) { }
+      // 그래도 광고가 나오면: 소리를 끄고 끝으로 넘기고 [건너뛰기]. 광고가 끝나면 소리를 되돌림
+      setInterval(function () {
+        var p = document.querySelector('.html5-video-player'); if (!p) return;
+        var v = p.querySelector('video');
+        if (p.classList.contains('ad-showing')) {
+          if (v) { if (!p.__tdMuted && !v.muted) { p.__tdMuted = 1; v.muted = true; } if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration; }
+          var b = document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern');
+          if (b) b.click();
+        } else if (p.__tdMuted && v) { p.__tdMuted = 0; v.muted = false; }
+      }, 300);
+    })();
+    """#
+}
+
+/// 퍼가기가 막힌 영상: m.youtube.com 영상 페이지를 TubeDeck 플레이어 자리에 끼워 넣음 (영상만 보이게).
+/// 웹 화면이 자리(pos)·명령(play·pause·seek·vol·rate)을 보내고, 이 화면의 재생 상태를 웹 화면에 __ywState 로 알려 줌.
+final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
+    private weak var host: WKWebView?
+    private let clip = UIView()
+    private var web: WKWebView?
+    private var id = ""
+    private var pending: [String] = [] // 페이지가 준비되기 전에 온 명령
+    private var ready = false
+
+    init(host: WKWebView) {
+        self.host = host
+        super.init()
+        clip.clipsToBounds = true
+        clip.backgroundColor = .black
+        clip.isHidden = true
+        host.addSubview(clip)
+    }
+
+    // 웹 화면 → ['open', id, t] · ['pos', x, y, w, h, vis, top, vh] · ['close'] · ['play'] · ['pause'] · ['seek', t] · ['vol', v, muted] · ['rate', r]
+    func handle(_ a: [Any]) {
+        guard let cmd = a.first as? String else { return }
+        let num: (Int) -> Double = { i in a.count > i ? ((a[i] as? NSNumber)?.doubleValue ?? 0) : 0 }
+        switch cmd {
+        case "open": open(a.count > 1 ? (a[1] as? String ?? "") : "", t: Int(num(2)))
+        case "close": close()
+        case "pos":
+            let vis = a.count > 5 ? ((a[5] as? Bool) ?? ((a[5] as? NSNumber)?.boolValue ?? false)) : false
+            place(x: num(1), y: num(2), w: num(3), h: num(4), vis: vis, top: num(6), vh: num(7))
+        case "play": run("play", nil)
+        case "pause": run("pause", nil)
+        case "seek": run("seek", "\(num(1))")
+        case "rate": run("rate", "\(num(1))")
+        case "vol": run("vol", "[\(num(1)),\(a.count > 2 && ((a[2] as? Bool) ?? false))]")
+        default: break
+        }
+    }
+
+    private func makeWeb() -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.allowsPictureInPictureMediaPlayback = false // 작은 창(PIP)은 TubeDeck 모드 기능
+        cfg.websiteDataStore = .default()
+        cfg.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
+        if #available(iOS 16.4, *) { cfg.preferences.isElementFullscreenEnabled = true }
+        let ucc = WKUserContentController()
+        AdBlock.install(ucc)
+        ucc.addUserScript(WKUserScript(source: YwOverlay.pageJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        ucc.add(WeakHandler(self), name: "yw")
+        cfg.userContentController = ucc
+        let w = WKWebView(frame: .zero, configuration: cfg)
+        w.isOpaque = false
+        w.backgroundColor = .black
+        w.scrollView.isScrollEnabled = false
+        w.scrollView.bounces = false
+        w.scrollView.contentInsetAdjustmentBehavior = .never
+        w.navigationDelegate = self
+        w.uiDelegate = self
+        if #available(iOS 16.4, *) { w.isInspectable = true }
+        clip.addSubview(w)
+        return w
+    }
+
+    private func open(_ vid: String, t: Int) {
+        guard vid.count == 11 else { return }
+        let w = web ?? makeWeb()
+        web = w
+        if vid == id, w.url != nil { return } // 같은 영상이면 그대로 (다시 열기)
+        id = vid
+        pending = []
+        ready = false
+        var s = "https://m.youtube.com/watch?v=\(vid)"
+        if t > 3 { s += "&t=\(t)s" }
+        if let u = URL(string: s) { w.load(URLRequest(url: u)) }
+    }
+
+    private func close() {
+        id = ""
+        pending = []
+        ready = false
+        clip.isHidden = true
+        web?.stopLoading()
+        web?.removeFromSuperview() // 소리가 남지 않게 화면을 버림 (다음에 새로)
+        web = nil
+    }
+
+    private func place(x: Double, y: Double, w: Double, h: Double, vis: Bool, top: Double, vh: Double) {
+        guard let web, let host else { return }
+        // 위쪽 고정 막대 밑·화면 안에서만 보이게 잘라 냄 (스크롤하면 막대 밑으로 들어감)
+        let y0 = max(y, top), y1 = min(y + h, vh > 0 ? vh : Double(host.bounds.height))
+        let ch = y1 - y0
+        clip.isHidden = !vis || ch < 20 || w < 20
+        if clip.isHidden { return }
+        clip.frame = CGRect(x: x, y: y0, width: w, height: ch)
+        let f = CGRect(x: 0, y: y - y0, width: w, height: h)
+        if web.frame != f { web.frame = f }
+        if clip.superview !== host { host.addSubview(clip) }
+        host.bringSubviewToFront(clip)
+    }
+
+    private func run(_ c: String, _ arg: String?) {
+        let js = "window.__yw&&__yw.cmd('\(c)'\(arg.map { "," + $0 } ?? ""))"
+        guard let web, ready else { pending.append(js); return }
+        web.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    // 유튜브 화면 → 상태
+    fileprivate func state(_ body: Any) {
+        guard let d = body as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: d), let s = String(data: data, encoding: .utf8) else { return }
+        if (d["ok"] as? Bool) == true, !ready, let web {
+            ready = true
+            let p = pending; pending = []
+            p.forEach { web.evaluateJavaScript($0, completionHandler: nil) }
+        }
+        host?.evaluateJavaScript("window.__ywState&&window.__ywState(\(s))", completionHandler: nil)
+    }
+
+    // 유튜브 안에서 다른 곳으로 가는 것: 유튜브·구글(로그인 등)은 이 화면에서, 그 밖은 사파리로
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let u = action.request.url, let h = u.host, action.targetFrame?.isMainFrame != false else { return decisionHandler(.allow) }
+        let ok = h.hasSuffix("youtube.com") || h.hasSuffix("google.com") || h.hasSuffix("gstatic.com") || h.hasSuffix("googlevideo.com")
+        if !ok && (u.scheme == "http" || u.scheme == "https") { UIApplication.shared.open(u); return decisionHandler(.cancel) }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { state(["err": error.localizedDescription]) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { state(["err": error.localizedDescription]) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let u = action.request.url { UIApplication.shared.open(u) }
+        return nil
+    }
+
+    // m.youtube.com 영상 페이지: 영상만 화면에 꽉 차게, 재생 상태를 앱으로
+    static let pageJS = #"""
+    (function () {
+      if (window.__yw) return;
+      var css = 'html,body{background:#000!important;overflow:hidden!important}'
+        + '#player-container-id,.player-container,ytm-player,#player{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-height:none!important;min-height:0!important;margin:0!important;padding:0!important;transform:none!important;z-index:2147483646!important;background:#000!important}'
+        + '#movie_player,.html5-video-player,.html5-video-container{width:100%!important;height:100%!important}'
+        + '#movie_player video,.html5-main-video{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain!important}'
+        + 'ytm-mobile-topbar-renderer,.mobile-topbar-header,ytm-pivot-bar-renderer,ytm-single-column-watch-next-results-renderer,.watch-below-the-player,ytm-engagement-panel-section-list-renderer,ytm-upsell-dialog-renderer,.upsell-dialog-lightbox,ytm-consent-bump-v2-renderer{display:none!important}';
+      function addCss() {
+        if (document.getElementById('__ywcss')) return;
+        var st = document.createElement('style'); st.id = '__ywcss'; st.textContent = css;
+        (document.head || document.documentElement).appendChild(st);
+      }
+      addCss();
+      document.addEventListener('DOMContentLoaded', addCss);
+      var post = function (o) { try { webkit.messageHandlers.yw.postMessage(o); } catch (e) { } };
+      var last = '', sized = 0;
+      setInterval(function () {
+        addCss();
+        var v = document.querySelector('#movie_player video, video');
+        if (v && sized < 6) { sized++; window.dispatchEvent(new Event('resize')); } // 플레이어가 새 크기에 맞추게
+        var p = document.querySelector('.html5-video-player');
+        if (p && p.classList.contains('ad-showing')) return; // 광고 중에는 알리지 않음
+        var o = { ok: !!(v && v.readyState > 0), t: v ? Math.round(v.currentTime * 10) / 10 : 0, d: v && isFinite(v.duration) ? v.duration : 0, p: v ? v.paused : true, e: v ? v.ended : false, r: v ? v.playbackRate : 1 };
+        var k = JSON.stringify(o);
+        if (k !== last) { last = k; post(o); }
+      }, 250);
+      window.__yw = {
+        cmd: function (c, a) {
+          var v = document.querySelector('#movie_player video, video'); if (!v) return;
+          if (c === 'play') { var pr = v.play(); if (pr && pr.catch) pr.catch(function () { }); }
+          else if (c === 'pause') v.pause();
+          else if (c === 'seek') v.currentTime = a;
+          else if (c === 'rate') v.playbackRate = a;
+          else if (c === 'vol') { v.volume = a[0]; v.muted = !!a[1]; }
+        }
+      };
+    })();
+    """#
+}
+
+/// WKUserContentController 가 붙잡아 생기는 순환 참조를 피함
+private final class WeakHandler: NSObject, WKScriptMessageHandler {
+    weak var o: YwOverlay?
+    init(_ o: YwOverlay) { self.o = o }
+    func userContentController(_ ucc: WKUserContentController, didReceive msg: WKScriptMessage) { o?.state(msg.body) }
+}
