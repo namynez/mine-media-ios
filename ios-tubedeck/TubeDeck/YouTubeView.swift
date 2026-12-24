@@ -114,6 +114,9 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         case "seek": run("seek", "\(num(1))")
         case "rate": run("rate", "\(num(1))")
         case "vol": run("vol", "[\(num(1)),\(a.count > 2 && ((a[2] as? Bool) ?? false))]")
+        case "full": // 전체보기인지 (화면 위 단추: ⛶ 또는 ⟳·✕)
+            let on = a.count > 1 && ((a[1] as? Bool) ?? ((a[1] as? NSNumber)?.boolValue ?? false))
+            run("full", on ? "true" : "false")
         default: break
         }
     }
@@ -192,6 +195,11 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     // 유튜브 화면 → 상태
     fileprivate func state(_ body: Any) {
+        // 유튜브 화면 위 단추(⛶·⟳·✕) → 웹 화면
+        if let d = body as? [String: Any], let c = d["cmd"] as? String, ["fs", "x", "rot"].contains(c) {
+            host?.evaluateJavaScript("window.__ywCmd&&window.__ywCmd('\(c)')", completionHandler: nil)
+            return
+        }
         guard let d = body as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: d), let s = String(data: data, encoding: .utf8) else { return }
         if (d["ok"] as? Bool) == true, !ready, let web {
             ready = true
@@ -246,8 +254,56 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         var k = JSON.stringify(o);
         if (k !== last) { last = k; post(o); }
       }, 250);
+      // 화면 위 단추 (유튜브 화면의 조작 막대가 안 나와서 앱이 그림): 누르면 3초 동안 보임
+      var I = {
+        play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+        pause: '<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
+        fs: '<svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>',
+        x: '<svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>',
+        rot: '<svg viewBox="0 0 24 24"><path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zM7.52 21.48C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32zM10.23 1.75 1.75 10.23c-.59.59-.59 1.54 0 2.12l9.9 9.9c.59.59 1.54.59 2.12 0l8.48-8.48c.59-.59.59-1.54 0-2.12l-9.9-9.9c-.59-.58-1.53-.58-2.12 0z"/></svg>'
+      };
+      var ucss = '#__ywui{position:fixed;inset:0;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .2s;font:13px -apple-system,sans-serif;color:#fff}'
+        + '#__ywui.on{opacity:1}#__ywui.on button,#__ywui.on input{pointer-events:auto}'
+        + '#__ywui:before{content:"";position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,0) 30%,rgba(0,0,0,0) 60%,rgba(0,0,0,.55))}'
+        + '#__ywui button{position:absolute;border:0;background:rgba(0,0,0,.45);border-radius:50%;width:40px;height:40px;display:flex;align-items:center;justify-content:center;padding:0}'
+        + '#__ywui svg{width:24px;height:24px;fill:#fff}'
+        + '#__ywui .pp{left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px}#__ywui .pp svg{width:38px;height:38px}'
+        + '#__ywui .fs{right:10px;bottom:12px}#__ywui .x{right:12px;top:max(12px,env(safe-area-inset-top))}#__ywui .rot{right:60px;top:max(12px,env(safe-area-inset-top))}'
+        + '#__ywui .bar{position:absolute;left:12px;right:60px;bottom:18px;display:flex;align-items:center;gap:8px}'
+        + '#__ywui .tm{white-space:nowrap;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px #000}'
+        + '#__ywui input{flex:1;accent-color:#ff3d3d}'
+        + '#__ywui:not(.full) .x,#__ywui:not(.full) .rot{display:none}#__ywui.full .fs{display:none}#__ywui.full .bar{right:12px}';
+      var ui = null, hideT = 0, drag = false;
+      function fmt(t) { t = Math.max(0, Math.floor(t || 0)); var h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s; }
+      function vid() { return document.querySelector('#movie_player video, video'); }
+      function show() { if (!ui) return; ui.classList.add('on'); clearTimeout(hideT); hideT = setTimeout(function () { if (!drag) ui.classList.remove('on'); }, 3000); }
+      function mkUi() {
+        if (ui || !document.body) return;
+        var st = document.createElement('style'); st.textContent = ucss; document.head.appendChild(st);
+        ui = document.createElement('div'); ui.id = '__ywui';
+        ui.innerHTML = '<button class="pp">' + I.play + '</button><div class="bar"><span class="tm">0:00</span><input type="range" min="0" max="1000" value="0"></div><button class="fs">' + I.fs + '</button><button class="rot">' + I.rot + '</button><button class="x">' + I.x + '</button>';
+        document.body.appendChild(ui);
+        var sk = ui.querySelector('input');
+        ui.querySelector('.pp').onclick = function (e) { e.stopPropagation(); var v = vid(); if (v) { if (v.paused) v.play(); else v.pause(); } show(); };
+        ui.querySelector('.fs').onclick = function (e) { e.stopPropagation(); post({ cmd: 'fs' }); };
+        ui.querySelector('.x').onclick = function (e) { e.stopPropagation(); post({ cmd: 'x' }); };
+        ui.querySelector('.rot').onclick = function (e) { e.stopPropagation(); post({ cmd: 'rot' }); show(); };
+        sk.oninput = function () { drag = true; var v = vid(); if (v && v.duration) ui.querySelector('.tm').textContent = fmt(v.duration * sk.value / 1000) + ' / ' + fmt(v.duration); show(); };
+        sk.onchange = function () { drag = false; var v = vid(); if (v && v.duration) v.currentTime = v.duration * sk.value / 1000; show(); };
+        // 화면 어디를 눌러도 단추를 보임 (단추를 누른 것은 위에서 처리)
+        document.addEventListener('touchstart', function (e) { if (!e.target.closest || !e.target.closest('#__ywui button, #__ywui input')) { if (ui.classList.contains('on')) { ui.classList.remove('on'); } else show(); } }, { capture: true, passive: true });
+        show();
+      }
+      setInterval(function () {
+        mkUi(); if (!ui) return;
+        var v = vid(); if (!v) return;
+        ui.querySelector('.pp').innerHTML = v.paused ? I.play : I.pause;
+        if (!drag && v.duration) { ui.querySelector('input').value = Math.round(v.currentTime / v.duration * 1000); ui.querySelector('.tm').textContent = fmt(v.currentTime) + ' / ' + fmt(v.duration); }
+        if (v.paused && !ui.classList.contains('on')) show();
+      }, 300);
       window.__yw = {
         cmd: function (c, a) {
+          if (c === 'full') { mkUi(); if (ui) ui.classList.toggle('full', !!a); return; }
           var v = document.querySelector('#movie_player video, video'); if (!v) return;
           if (c === 'play') { var pr = v.play(); if (pr && pr.catch) pr.catch(function () { }); }
           else if (c === 'pause') v.pause();
