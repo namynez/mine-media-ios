@@ -65,6 +65,23 @@ enum AdBlock {
       Response.prototype.json = function () { return rj.apply(this, arguments).then(function (r) { try { strip(r, 0); } catch (e) { } return r; }); };
       var ipr;
       try { Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, get: function () { return ipr; }, set: function (v) { try { strip(v, 0); } catch (e) { } ipr = v; } }); } catch (e) { }
+      // 작은 창(PIP): TubeDeck 이 부탁하면 (브라우저 모드). 아이폰이 막으면 [작은 창으로 보기] 단추를 잠깐 띄워 한 번 더 누르게
+      function pipAsk(v) {
+        if (document.getElementById('__tdpip')) return;
+        var b = document.createElement('button'); b.id = '__tdpip'; b.textContent = '작은 창(PIP)으로 보기';
+        b.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483647;padding:12px 18px;border:0;border-radius:22px;background:rgba(0,0,0,.75);color:#fff;font:600 15px -apple-system,sans-serif';
+        b.onclick = function (ev) { ev.stopPropagation(); try { v.webkitSetPresentationMode('picture-in-picture'); } catch (e) { } b.remove(); };
+        (document.body || document.documentElement).appendChild(b);
+        setTimeout(function () { b.remove(); }, 5000);
+      }
+      window.__tdPip = function () {
+        var v = document.querySelector('video');
+        if (!v || !v.webkitSetPresentationMode) return;
+        var on = v.webkitPresentationMode === 'picture-in-picture';
+        try { v.webkitSetPresentationMode(on ? 'inline' : 'picture-in-picture'); } catch (e) { }
+        if (!on) setTimeout(function () { if (v.webkitPresentationMode !== 'picture-in-picture') pipAsk(v); }, 700);
+      };
+      window.addEventListener('message', function (e) { var d = e.data; if (d && d.td === 'pip') window.__tdPip(); });
       // 그래도 광고가 나오면: 소리를 끄고 끝으로 넘기고 [건너뛰기]. 광고가 끝나면 소리를 되돌림
       setInterval(function () {
         var p = document.querySelector('.html5-video-player'); if (!p) return;
@@ -110,6 +127,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
             let vis = a.count > 5 ? ((a[5] as? Bool) ?? ((a[5] as? NSNumber)?.boolValue ?? false)) : false
             place(x: num(1), y: num(2), w: num(3), h: num(4), vis: vis, top: num(6), vh: num(7))
         case "play": run("play", nil)
+        case "pip": run("pip", nil)
         case "pause": run("pause", nil)
         case "seek": run("seek", "\(num(1))")
         case "rate": run("rate", "\(num(1))")
@@ -125,7 +143,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
-        cfg.allowsPictureInPictureMediaPlayback = false // 작은 창(PIP)은 TubeDeck 모드 기능
+        cfg.allowsPictureInPictureMediaPlayback = true // 작은 창(PIP)도 (12-25 사용자)
         cfg.websiteDataStore = .default()
         cfg.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
         if #available(iOS 16.4, *) { cfg.preferences.isElementFullscreenEnabled = true }
@@ -259,6 +277,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
         pause: '<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
         fs: '<svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>',
+        pip: '<svg viewBox="0 0 24 24"><path d="M19 7h-8v6h8V7zm2-4H3c-1.1 0-2 .9-2 2v14c0 1.1.9 1.98 2 1.98h18c1.1 0 2-.88 2-1.98V5c0-1.1-.9-2-2-2zm0 16.01H3V4.98h18v14.03z"/></svg>',
         x: '<svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>',
         rot: '<svg viewBox="0 0 24 24"><path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zM7.52 21.48C4.25 19.94 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32zM10.23 1.75 1.75 10.23c-.59.59-.59 1.54 0 2.12l9.9 9.9c.59.59 1.54.59 2.12 0l8.48-8.48c.59-.59.59-1.54 0-2.12l-9.9-9.9c-.59-.58-1.53-.58-2.12 0z"/></svg>'
       };
@@ -268,11 +287,11 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         + '#__ywui button{position:absolute;border:0;background:rgba(0,0,0,.45);border-radius:50%;width:40px;height:40px;display:flex;align-items:center;justify-content:center;padding:0}'
         + '#__ywui svg{width:24px;height:24px;fill:#fff}'
         + '#__ywui .pp{left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px}#__ywui .pp svg{width:38px;height:38px}'
-        + '#__ywui .fs{right:10px;bottom:12px}#__ywui .x{right:12px;top:max(12px,env(safe-area-inset-top))}#__ywui .rot{right:60px;top:max(12px,env(safe-area-inset-top))}'
-        + '#__ywui .bar{position:absolute;left:12px;right:60px;bottom:18px;display:flex;align-items:center;gap:8px}'
+        + '#__ywui .pip{right:58px;bottom:12px}#__ywui.full .pip{right:12px}#__ywui .fs{right:10px;bottom:12px}#__ywui .x{right:12px;top:max(12px,env(safe-area-inset-top))}#__ywui .rot{right:60px;top:max(12px,env(safe-area-inset-top))}'
+        + '#__ywui .bar{position:absolute;left:12px;right:108px;bottom:18px;display:flex;align-items:center;gap:8px}'
         + '#__ywui .tm{white-space:nowrap;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px #000}'
         + '#__ywui input{flex:1;accent-color:#ff3d3d}'
-        + '#__ywui:not(.full) .x,#__ywui:not(.full) .rot{display:none}#__ywui.full .fs{display:none}#__ywui.full .bar{right:12px}';
+        + '#__ywui:not(.full) .x,#__ywui:not(.full) .rot{display:none}#__ywui.full .fs{display:none}#__ywui.full .bar{right:60px}';
       var ui = null, hideT = 0, drag = false;
       function fmt(t) { t = Math.max(0, Math.floor(t || 0)); var h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s; }
       function vid() { return document.querySelector('#movie_player video, video'); }
@@ -281,11 +300,12 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (ui || !document.body) return;
         var st = document.createElement('style'); st.textContent = ucss; document.head.appendChild(st);
         ui = document.createElement('div'); ui.id = '__ywui';
-        ui.innerHTML = '<button class="pp">' + I.play + '</button><div class="bar"><span class="tm">0:00</span><input type="range" min="0" max="1000" value="0"></div><button class="fs">' + I.fs + '</button><button class="rot">' + I.rot + '</button><button class="x">' + I.x + '</button>';
+        ui.innerHTML = '<button class="pp">' + I.play + '</button><div class="bar"><span class="tm">0:00</span><input type="range" min="0" max="1000" value="0"></div><button class="pip">' + I.pip + '</button><button class="fs">' + I.fs + '</button><button class="rot">' + I.rot + '</button><button class="x">' + I.x + '</button>';
         document.body.appendChild(ui);
         var sk = ui.querySelector('input');
         ui.querySelector('.pp').onclick = function (e) { e.stopPropagation(); var v = vid(); if (v) { if (v.paused) v.play(); else v.pause(); } show(); };
         ui.querySelector('.fs').onclick = function (e) { e.stopPropagation(); post({ cmd: 'fs' }); };
+        ui.querySelector('.pip').onclick = function (e) { e.stopPropagation(); if (window.__tdPip) window.__tdPip(); };
         ui.querySelector('.x').onclick = function (e) { e.stopPropagation(); post({ cmd: 'x' }); };
         ui.querySelector('.rot').onclick = function (e) { e.stopPropagation(); post({ cmd: 'rot' }); show(); };
         sk.oninput = function () { drag = true; var v = vid(); if (v && v.duration) ui.querySelector('.tm').textContent = fmt(v.duration * sk.value / 1000) + ' / ' + fmt(v.duration); show(); };
@@ -304,6 +324,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
       window.__yw = {
         cmd: function (c, a) {
           if (c === 'full') { mkUi(); if (ui) ui.classList.toggle('full', !!a); return; }
+          if (c === 'pip') { if (window.__tdPip) window.__tdPip(); return; }
           var v = document.querySelector('#movie_player video, video'); if (!v) return;
           if (c === 'play') { var pr = v.play(); if (pr && pr.catch) pr.catch(function () { }); }
           else if (c === 'pause') v.pause();
