@@ -215,6 +215,10 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
     // 유튜브 화면 → 상태
     fileprivate func state(_ body: Any) {
         // 유튜브 화면 위 단추(⛶·⟳·✕) → 웹 화면
+        if let d = body as? [String: Any], let c = d["cmd"] as? String, c == "kick" {
+            web?.evaluateJavaScript("window.__yw&&__yw.cmd('kick')", completionHandler: nil) // 재생이 안 붙을 때: 앱이 보낸 명령은 사용자가 누른 것으로 쳐 줌
+            return
+        }
         if let d = body as? [String: Any], let c = d["cmd"] as? String, ["fs", "x", "rot"].contains(c) {
             host?.evaluateJavaScript("window.__ywCmd&&window.__ywCmd('\(c)')", completionHandler: nil)
             return
@@ -448,7 +452,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         q('.pp').innerHTML = paused() ? I.play : I.pause;
         q('.snd').innerHTML = muted() ? I.mute : I.snd;
       }
-      var last = '', sized = 0, endSent = false;
+      var last = '', sized = 0, endSent = false, lastKick = 0;
       setInterval(function () {
         addCss(); mkUi();
         var p = mp(), v = vid();
@@ -457,9 +461,9 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         var nowId = (location.search.match(/[?&]v=([\w-]{11})/) || [])[1] || startId;
         if (startId && nowId !== startId) { if (!endSent) { endSent = true; doPause(); post({ ok: true, e: true, p: true }); } return; }
         if (adNow()) return; // 광고 중에는 알리지 않음
-        if (wantPlayUntil && Date.now() < wantPlayUntil && paused()) tryPlay(); // 재생이 안 붙으면 다시
         if (!paused()) wantPlayUntil = 0;
-        if (!userMuted && muted() && !paused()) setMuted(false); // 유튜브 모바일 화면은 소리 없이 자동 재생 → 사용자가 끈 게 아니면 켬
+        // 재생이 안 붙었으면(유튜브가 멈춤) 앱에 다시 부탁 → 앱이 보낸 명령으로 소리 켜고 재생 (여기서 바로 하면 아이폰이 '누르지 않은 재생'으로 보고 멈춤)
+        if (wantPlayUntil && Date.now() < wantPlayUntil && (paused() || (!userMuted && muted())) && Date.now() - lastKick > 1200) { lastKick = Date.now(); post({ cmd: 'kick' }); }
         paint();
         if (paused() && ui && !ui.classList.contains('on')) show(true);
         var o = { ok: !!(p || v), t: Math.round(cur() * 10) / 10, d: dur(), p: paused(), e: ended(), r: getRate() };
@@ -470,7 +474,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         cmd: function (c, a) {
           if (c === 'full') { mkUi(); if (ui) ui.classList.toggle('full', !!a); return; }
           if (c === 'pip') { if (window.__tdPip) window.__tdPip(); return; }
-          if (c === 'play') doPlay();
+          if (c === 'play' || c === 'kick') { if (!userMuted) setMuted(false); if (c === 'play') doPlay(); else tryPlay(); } // 앱이 보낸 명령 = 누른 것 → 소리도 이때 켬
           else if (c === 'pause') doPause();
           else if (c === 'seek') doSeek(a);
           else if (c === 'rate') setRate(a);
