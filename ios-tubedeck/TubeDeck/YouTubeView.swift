@@ -356,7 +356,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (!document.documentElement) return;
         var st = document.createElement('style'); st.textContent = ucss; document.documentElement.appendChild(st);
         ui = document.createElement('div'); ui.id = '__ywui';
-        ui.innerHTML = '<div class="k"><div class="top"><button data-a="rot">' + I.rot + '</button><button data-a="x">' + I.x + '</button></div>'
+        ui.innerHTML = '<div class="k"><div class="top"><button data-a="x">' + I.x + '</button></div>'
           + '<div class="mid"><button data-a="b10">' + I.back + '</button><button data-a="pp" class="pp">' + I.play + '</button><button data-a="f10">' + I.fwd + '</button></div>'
           + '<div class="rail" data-a="rail"><i><b></b><u></u></i></div>'
           + '<div class="bot"><button data-a="snd" class="snd">' + I.snd + '</button><span class="tm">0:00 / 0:00</span><span class="sp"></span><button data-a="gear">' + I.gear + '</button></div>'
