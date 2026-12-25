@@ -269,7 +269,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         + '#movie_player,.html5-video-player,.html5-video-container{width:100%!important;height:100%!important}'
         + '#movie_player video,.html5-main-video{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain!important}'
         + 'ytm-mobile-topbar-renderer,.mobile-topbar-header,ytm-pivot-bar-renderer,ytm-single-column-watch-next-results-renderer,.watch-below-the-player,ytm-engagement-panel-section-list-renderer,ytm-upsell-dialog-renderer,.upsell-dialog-lightbox,ytm-consent-bump-v2-renderer{display:none!important}'
-        + '.player-controls-container,.player-controls-content,.player-controls-background,.player-controls-top,.player-controls-middle,.player-controls-bottom,ytm-custom-control,.ytm-autonav-bar,.ytp-chrome-bottom,.ytp-chrome-top,.ytp-gradient-bottom,.ytp-gradient-top,.ytp-large-play-button,.ytp-pause-overlay,.ytp-ce-element,.ytp-endscreen-content,.ytp-cued-thumbnail-overlay,.ytmClippableProgressBar,.ytProgressBarLineHost,.fullscreen-icon,.ytp-fullscreen-button,[class*="unmute"],[class*="Unmute"],[class*="muted-autoplay"],[class*="MutedAutoplay"]{display:none!important}';
+        + '.player-controls-container,.player-controls-content,.player-controls-background,.player-controls-top,.player-controls-middle,.player-controls-bottom,ytm-custom-control,.ytm-autonav-bar,.ytp-chrome-bottom,.ytp-chrome-top,.ytp-gradient-bottom,.ytp-gradient-top,.ytp-large-play-button,.ytp-pause-overlay,.ytp-ce-element,.ytp-endscreen-content,.ytp-cued-thumbnail-overlay,.ytp-autonav-endscreen,.ytp-autonav-endscreen-countdown-overlay,.ytm-autonav-endscreen,ytm-autonav-endscreen-renderer,.ytp-upnext,.ytmClippableProgressBar,.ytProgressBarLineHost,.fullscreen-icon,.ytp-fullscreen-button,[class*="unmute"],[class*="Unmute"],[class*="muted-autoplay"],[class*="MutedAutoplay"]{display:none!important}';
       function addCss() {
         if (document.getElementById('__ywcss')) return;
         var st = document.createElement('style'); st.id = '__ywcss'; st.textContent = css;
@@ -393,7 +393,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (d.dataset.r || d.dataset.q || d.dataset.c) { q('.menu').classList.remove('on'); show(); }
       }
       function act(a) {
-        if (a === 'pp') { if (paused()) doPlay(); else doPause(); }
+        if (a === 'pp') { if (paused()) { if (ended() || endSent) doSeek(0); endSent = false; doPlay(); } else doPause(); } // 끝난 뒤 재생 = 같은 영상 처음부터
         else if (a === 'b10') { doSeek(cur() - 10); fb('−10초', 'l'); }
         else if (a === 'f10') { doSeek(cur() + 10); fb('+10초', 'r'); }
         else if (a === 'snd') { var m = !muted(); setMuted(m); userMuted = m; }
@@ -465,9 +465,18 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         addCss(); mkUi();
         var p = mp(), v = vid();
         if (v && sized < 8) { sized++; window.dispatchEvent(new Event('resize')); } // 플레이어가 새 크기에 맞추게
-        // 다른 영상으로 넘어가면(유튜브 자동 다음 영상) 멈추고 '끝'으로 알림 → TubeDeck 이 목록의 다음 영상을
+        // 유튜브가 끝난 뒤 스스로 다음 영상으로 넘어가면: 원래 영상으로 되돌려(처음에서 멈춤) TubeDeck 에 '끝'을 알림
+        // → 다음 영상은 TubeDeck 이 목록에서 (12-25: 다시 재생을 누르면 유튜브의 다음 영상이 나오고 주위 내용은 이전 영상이던 것)
         var nowId = (location.search.match(/[?&]v=([\w-]{11})/) || [])[1] || startId;
-        if (startId && nowId !== startId) { if (!endSent) { endSent = true; doPause(); post({ ok: true, e: true, p: true }); } return; }
+        if (startId && nowId !== startId) {
+          wantPlayUntil = 0;
+          try { history.replaceState(history.state, '', '/watch?v=' + startId); } catch (e) { }
+          var cv = fn('cueVideoById'); if (cv) cv.cueVideoById(startId, 0); else { location.replace('https://m.youtube.com/watch?v=' + startId); return; }
+          if (!endSent) { endSent = true; post({ ok: true, e: true, p: true, t: dur(), d: dur() }); }
+          return;
+        }
+        if (ended() && !endSent) { endSent = true; } // 끝: 유튜브의 '다음 영상' 안내는 숨겨져 있음
+        if (!paused()) endSent = false;
         if (adNow()) return; // 광고 중에는 알리지 않음
         if (!paused()) wantPlayUntil = 0;
         // 재생이 안 붙었으면(유튜브가 멈춤) 앱에 다시 부탁 → 앱이 보낸 명령으로 소리 켜고 재생 (여기서 바로 하면 아이폰이 '누르지 않은 재생'으로 보고 멈춤)
@@ -482,6 +491,7 @@ final class YwOverlay: NSObject, WKNavigationDelegate, WKUIDelegate {
         cmd: function (c, a) {
           if (c === 'full') { mkUi(); if (ui) ui.classList.toggle('full', !!a); return; }
           if (c === 'pip') { if (window.__tdPip) window.__tdPip(); return; }
+          if (c === 'play' && (ended() || endSent)) { doSeek(0); endSent = false; }
           if (c === 'play' || c === 'kick') { if (!userMuted) setMuted(false); if (c === 'play') doPlay(); else tryPlay(); } // 앱이 보낸 명령 = 누른 것 → 소리도 이때 켬
           else if (c === 'pause') doPause();
           else if (c === 'seek') doSeek(a);
