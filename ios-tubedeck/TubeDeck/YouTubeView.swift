@@ -24,8 +24,9 @@ enum AdBlock {
     }
 
     static func install(_ ucc: WKUserContentController) {
-        ucc.addUserScript(WKUserScript(source: scriptlet, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        ucc.addUserScript(WKUserScript(source: scriptlet, injectionTime: .atDocumentStart, forMainFrameOnly: false)) // 앱 안 규칙 (늘 바탕으로)
         prepare { l in if let l { ucc.add(l) } }
+        AdBlockUpdate.attach(ucc) // 공개 목록에서 매일 받아 온 규칙 (AdBlockUpdate)
     }
 
     // 광고·광고 통계 주소 막기
