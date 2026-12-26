@@ -116,6 +116,7 @@ class Player {
         <input type="range" class="bm-sk" min="0" max="1000" step="1" value="0">
         <span class="bmT"></span>
         <div class="cflex"></div>
+        <button class="bmb bm-aud" title="오디오 트랙 (언어)">${ic('lang')}<span>오디오</span></button>
         <button class="bmb bm-pip" title="작은 창 (PIP)">${ic('pip')}</button>
         <button class="bmb bm-fs" title="전체보기 (가로로)">${ic('fullscreen')}</button>
         <button class="bmb bm-rot" title="가로·세로 바꾸기">${ic('rotate')}</button>
@@ -247,6 +248,7 @@ class Player {
         this.eng = fr; this.cur = { label: '유튜브 플레이어', compat: true };
         try { await fr.start(); }
         catch (e) { if (this.eng === fr) { fr.destroy(); this.eng = null; } this.bmFail(e.message || '유튜브 플레이어 오류', e.yt); return; }
+        if (this.mode === 'main') this.audPoll();
         setTimeout(() => { if (this.eng === fr && fr.isLive() && !this.info.live) { this.info.live = true; this.el.classList.add('isLive'); this.$('.liveBadge').style.display = ''; this.$('.time').style.display = 'none'; } }, 1500);
         return this.updQualityBadge();
       }
@@ -368,11 +370,13 @@ class Player {
   // 퍼가기가 막힌 영상 기억 (채널 설정이라 잘 안 바뀜)
   static noEmbed(id, set) {
     let m = {};
-    try { m = JSON.parse(localStorage.getItem('td.noEmbed') || '{}'); } catch (e) { }
+    // 12-26: 예전 판(PC 2.1.162~170)이 유튜브의 127.0.0.1 거절을 '퍼가기 막힘'으로 잘못 기억 → 새 이름으로 한 번 비움
+    try { if (localStorage.getItem('td.noEmbed')) localStorage.removeItem('td.noEmbed'); } catch (e) { }
+    try { m = JSON.parse(localStorage.getItem('td.noEmbed2') || '{}'); } catch (e) { }
     if (!set) return !!m[id];
     m[id] = Date.now();
     const ks = Object.keys(m); if (ks.length > 500) ks.sort((a, b) => m[a] - m[b]).slice(0, ks.length - 500).forEach(k => delete m[k]);
-    try { localStorage.setItem('td.noEmbed', JSON.stringify(m)); } catch (e) { }
+    try { localStorage.setItem('td.noEmbed2', JSON.stringify(m)); } catch (e) { }
     return true;
   }
   // 앱 전체를 TubeDeck 모드로 (보던 영상은 그 자리에서 다시) → then() (메뉴에서 고른 기능)
@@ -381,6 +385,47 @@ class Player {
     if (then && this.info && !this.info.browser) try { await then(); } catch (e) { }
   }
   async toBrowser() { await setPlayMode(true); }
+  // ---- 오디오 트랙 (여러 언어 더빙 영상, 브라우저 모드 공식 플레이어) ----
+  // 유튜브 퍼가기 플레이어의 ⚙ 에는 오디오 트랙이 없음 → 플레이어 안 스크립트(adblock-base.js)에 물어 TubeDeck 줄에 [오디오] (12-26 사용자)
+  // 공식 플레이어 밖(TubeDeck 화면)을 누르면 플레이어 안 ⚙ 메뉴 닫기 — iframe 안 클릭은 여기로 안 옴
+  static outWatch() {
+    if (Player._outW) return; Player._outW = 1;
+    const send = (td) => document.querySelectorAll('.pl.ytMode .ytHost iframe').forEach((f) => { try { f.contentWindow.postMessage({ td }, '*'); } catch (e) { } });
+    document.addEventListener('pointerdown', () => send('out'), true);
+    // 창이 다른 프로그램으로 넘어가면 닫기 — PC 창이 알려 줌 (WM_ACTIVATE), 휴대폰은 페이지 blur
+    window.__tdAppBlur = () => send('out');
+    window.addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) { const a = document.activeElement; if (!(a && a.tagName === 'IFRAME')) send('out'); } }, 0));
+    // 마우스가 플레이어 밖(TubeDeck 화면 위·창 밖)으로 나가면 조작 줄 바로 숨기기 — 플레이어 안에서는 나가는 것을 늦게 알거나 모름
+    let inside = false;
+    document.addEventListener('mouseover', (e) => { const i = e.target && e.target.tagName === 'IFRAME'; if (i) inside = true; else if (inside) { inside = false; send('leave'); } }, true);
+    document.documentElement.addEventListener('mouseleave', () => { inside = false; send('leave'); });
+  }
+  audAsk(op, i) {
+    const f = this.$('.ytHost iframe') || this.$('iframe'); if (!f || !f.contentWindow) return;
+    try { f.contentWindow.postMessage({ td: 'aud', op, i }, '*'); } catch (e) { }
+  }
+  audWatch() {
+    if (this._audL) return;
+    this._audL = (e) => {
+      const d = e.data; if (!d || !(d.tdAud || d.tdFs)) return;
+      const f = this.$('.ytHost iframe') || this.$('iframe'); if (!f || e.source !== f.contentWindow) return;
+      if (d.tdFs) { this.toggleFS(); return; } // 플레이어 안 ⛶·두 번 클릭 (PC): 영상 칸 전체 화면으로
+      if (!d.tdAud) return;
+      this.aud = d.tdAud; this.el.classList.toggle('audOn', (d.tdAud.list || []).length > 1);
+    };
+    window.addEventListener('message', this._audL);
+  }
+  audPoll() { // 트랙 목록은 재생이 시작된 뒤에 생김
+    this.audWatch(); Player.outWatch(); this.aud = null; this.el.classList.remove('audOn');
+    if (window.TDPC) [800, 2500, 6000].forEach((t) => setTimeout(() => { const f = this.$('.ytHost iframe'); if (f && f.contentWindow) try { f.contentWindow.postMessage({ td: 'fsown' }, '*'); } catch (e) { } }, t));
+    const seq = this.loadSeq;
+    [1500, 4000, 9000].forEach((t) => setTimeout(() => { if (seq === this.loadSeq && this.fr && !(this.aud && this.aud.list.length)) this.audAsk('list'); }, t));
+  }
+  audMenu(e) {
+    const A = this.aud; if (!A || !A.list || A.list.length < 2) return;
+    const r = (e && e.currentTarget || this.$('.bm-aud')).getBoundingClientRect();
+    popMenu(r.left, r.top - 8 - Math.min(A.list.length, 12) * 36, [{ head: '오디오 트랙' }].concat(A.list.map((n, i) => ({ label: n, on: i === A.cur, fn: () => this.audAsk('set', i) }))));
+  }
   // 공식 플레이어로 못 틀 때: 퍼가기가 막힌 영상은 유튜브 화면(창)으로. 그 밖은 오류를 보여 주고 [TubeDeck 모드로 보기] (저절로 바꾸지 않음)
   bmFail(why, code) {
     if (!this.meta) return;
@@ -980,6 +1025,7 @@ class Player {
       on('.bm-menu', () => { if (this.menuOpen) this.closeMenu(); else this.openMenu('root'); });
       on('.bm-td', () => setPlayMode(false));
       on('.bm-fs', () => this.toggleFS());
+      on('.bm-aud', (e) => this.audMenu(e));
       on('.bm-pip', () => this.togglePiP());
       on('.bm-x', () => { if (typeof IosFS !== 'undefined' && IosFS.el) IosFS.set(null); });
       on('.bm-rot', () => { try { webkit.messageHandlers.td.postMessage({ m: 'rotate', a: [] }); } catch (x) { } setTimeout(() => dispatchEvent(new Event('resize')), 400); });
@@ -1131,10 +1177,12 @@ class Player {
       // 리모컨을 8초 넘게 안 만지면 커서 테두리를 풀고 숨김 (전체 화면에서 막대가 계속 남지 않게. 다음 키를 누르면 같은 버튼에 다시 나타남)
       const tf = this.el.querySelector('.tvf');
       if (tf) { if (kept++ < 6) { this.uiT = setTimeout(hide, 1000); return; } tf.classList.remove('tvf'); }
+      if (this.el.querySelector('.bmBar:hover')) { this.uiT = setTimeout(hide, 1000); return; } // TubeDeck 줄 위에 마우스가 있으면 그대로 (누르려는 순간 사라지지 않게)
       if ((!this.v.paused || tileA) && !this.menuOpen && !this.dragging) this.el.classList.remove('ui');
       // 전체 화면(또는 폰 리모컨의 극장·전체 화면)에서는 마우스를 잠시 안 움직이면 포인터를 숨김 (일시정지 중에도)
       const full = document.fullscreenElement === this.el || (this.mode !== 'tile' && document.body.classList.contains('rcFill'));
-      if (full && !this.menuOpen && !this.dragging) this.el.classList.add('nocursor');
+      // 작은 화면도 재생 중이면 영상 위 포인터를 숨김 (12-26 사용자)
+      if ((full || !this.v.paused) && !this.menuOpen && !this.dragging) this.el.classList.add('nocursor');
     };
     this.uiT = setTimeout(hide, tileA ? 3000 : this.mode === 'tile' ? 1800 : 2600);
   }
@@ -1210,6 +1258,7 @@ class Player {
   }
   fsCb(fs) { if (this.yw && this.yw.ios) YtFrame.ywPost('full', [!!fs]); this.fsOn = fs; this.el.classList.toggle('fs', fs); this.setIcon('.b-fs', fs ? 'fullscreenExit' : 'fullscreen'); if (fs) this.ui(); if (window.TVNV && TVNV.mode() === 'fs') this.tvnSwitch(); }
   toggleFS() {
+    if (window.TDPC) API.send('/api/log', '전체 화면 단추: ' + (document.fullscreenElement ? '끄기' : '켜기') + ' · ' + (this.fr ? '공식 플레이어' : this.yw ? '유튜브 화면' : 'TubeDeck') + (IosFS.el ? ' · 꽉 채우기 중' : '')).catch(() => { });
     // 아이폰: 앱이 가로로 돌려 꽉 채움 (시스템 영상 전체 화면은 TubeDeck 버튼이 안 보여서 쓰지 않음)
     // 아이폰·안드로이드(TV·폰): 앱 화면 안에서 꽉 채움. 안드로이드 재생기는 앱 화면 뒤에 있어서 웹 전체 화면을 쓸 수 없음
     if (window.TDiOS || (window.TDAndroid && (this.fr || this.yw)) || (window.TDPC && this.yw) || (window.TVNav && TVNav.on) || (window.TDAndroid && window.TVNV && TVNV.mode() !== 'off' && this.o.tvn)) return IosFS.toggle(this.el, (fs) => this.fsCb(fs), !!(this.fr || this.yw)); // TV: 앱 화면 안에서 꽉 채움 (안드로이드 웹 전체 화면은 TV 배율과 안 맞음)

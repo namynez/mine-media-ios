@@ -6,7 +6,7 @@ package main
 // Edge --app 창 대신 TubeDeck 이 직접 띄우는 창(WebView2). 폰 앱과 같은 일을 함:
 //  · 브라우저 모드 광고 차단: 유튜브 화면(공식 플레이어 iframe 포함 모든 프레임)에 시작 스크립트(web/adblock-base.js + 엔진이 매일 받는 AdGuard 규칙),
 //    광고 주소는 요청을 가로채 빈 응답
-//  · 퍼가기 막힌 영상: 같은 창 안 영상 칸 자리에 m.youtube.com 화면을 겹침 (조작은 폰과 같은 web/ywpage.js)
+//  · 퍼가기 막힌 영상: 같은 창 안 영상 칸 자리에 www.youtube.com 화면을 겹침(플레이어만) (조작은 폰과 같은 web/ywpage.js)
 //  · 화면 ↔ 창: window.TDPC (yw·full) / chrome.webview.postMessage
 // WebView2 가 없으면(아주 오래된 윈도우) 예전처럼 Edge 앱 창.
 
@@ -143,6 +143,9 @@ type wvWin struct {
 	fsElem, fsApp, fsFake, isFs bool
 	fsStyle                     uintptr
 	fsPlace                     wvPlacement
+	keep                        []any // COM 알림 받이 (GC 가 가져가지 않게)
+	navURL                      string // 시작 스크립트 등록이 끝나면 열 주소
+	scriptsReady                bool
 	hTitle                      *wv2.ICoreWebView2DocumentTitleChangedEventHandler
 	hNew                        *wv2.ICoreWebView2NewWindowRequestedEventHandler
 	hClose                      *wv2.ICoreWebView2WindowCloseRequestedEventHandler
@@ -170,6 +173,28 @@ func wvAvailable() bool {
 	wvVerOnce.Do(func() {
 		if os.Getenv("TD_EDGE") == "1" {
 			logf("PC 창: TD_EDGE=1 → Edge 앱 창")
+			return
+		}
+		// 지난번에 창을 만들다 끝나지 못했으면(죽거나 멈춤) 하루 동안은 Edge 창으로 (12-26: 윈도우 10 PC 에서 실행이 안 됨)
+		st, fl := filepath.Join(appDir, "webview-starting"), filepath.Join(appDir, "webview-failed")
+		if _, err := os.Stat(st); err == nil {
+			os.Rename(st, fl)
+			logf("PC 창: 지난번 WebView2 창을 만들다 끝나지 못함 → 하루 동안 Edge 앱 창")
+		}
+		// 방금(10분 안) 창 코드에서 죽었으면 마찬가지 (crash.txt 끝부분)
+		if fi, err := os.Stat(filepath.Join(appDir, "crash.txt")); err == nil && time.Since(fi.ModTime()) < 10*time.Minute {
+			if b, err := os.ReadFile(filepath.Join(appDir, "crash.txt")); err == nil {
+				if len(b) > 64<<10 {
+					b = b[len(b)-64<<10:]
+				}
+				if t := string(b); strings.Contains(t, "wvhost") || strings.Contains(t, "go-webview2") {
+					os.WriteFile(fl, []byte("crash"), 0644)
+					logf("PC 창: 방금 TubeDeck 창 코드에서 멈춤(crash.txt) → 하루 동안 Edge 앱 창")
+				}
+			}
+		}
+		if fi, err := os.Stat(fl); err == nil && time.Since(fi.ModTime()) < 24*time.Hour {
+			logf("PC 창: WebView2 창을 쓰지 않음 (%s 기록, %s 지우면 다시 씀)", fi.ModTime().Format("01-02 15:04"), fl)
 			return
 		}
 		v, err := webviewloader.GetAvailableCoreWebView2BrowserVersionString("")
@@ -291,6 +316,10 @@ func wvWndProc(h, msg, wp, lp uintptr) (ret uintptr) {
 		case wmSetFocus:
 			if w.ready() {
 				w.c.Focus()
+			}
+		case 0x0006: // WM_ACTIVATE: 다른 프로그램으로 넘어가면 공식 플레이어 ⚙ 메뉴 닫기 (플레이어 안에서는 창이 넘어간 것을 모름)
+			if wp&0xFFFF == 0 && w.kind != "ov" && w.ready() {
+				w.c.Eval("window.__tdAppBlur&&__tdAppBlur()")
 			}
 		case wmGetMinMaxInfo:
 			if w.kind != "ov" {
@@ -469,7 +498,15 @@ var wvArgs = []string{
 	"--disable-features=Translate,msSmartScreenProtection",
 }
 
+var wvArgsOnce sync.Once
+
 func wvChromium() *edge.Chromium {
+	wvArgsOnce.Do(func() { // 시험할 때만 (TD_WV2DEBUG=포트): 창 안을 밖에서 살펴보기
+		if p := os.Getenv("TD_WV2DEBUG"); p != "" {
+			wvArgs = append(wvArgs, "--remote-debugging-port="+p)
+			logf("PC 창: 시험용 원격 디버깅 %s", p)
+		}
+	})
 	c := edge.NewChromium()
 	c.DataPath = filepath.Join(appDir, "webview")
 	c.AdditionalBrowserArgs = wvArgs // 모든 창이 같아야 함 (다르면 같은 자료 폴더를 못 씀)
@@ -510,7 +547,11 @@ func wvCreate(url, kind string) *wvWin {
 		win.applyFs()
 	}
 	c.AcceleratorKeyCallback = func(vk uint) bool { return win.key(vk) }
-	if !c.Embed(hwnd) {
+	mark := filepath.Join(appDir, "webview-starting")
+	os.WriteFile(mark, []byte(time.Now().Format(time.RFC3339)), 0644)
+	ok := c.Embed(hwnd)
+	os.Remove(mark)
+	if !ok {
 		logf("PC 창: WebView2 를 붙이지 못함")
 		win.c = nil
 		wDestroyWindow.Call(hwnd)
@@ -518,12 +559,11 @@ func wvCreate(url, kind string) *wvWin {
 	}
 	c.SetBackgroundColour(15, 15, 15, 255)
 	win.setup(false)
-	c.Init(wvBridgeJS)
-	c.Init(wvAdblockJS())
 	wvLoginSync(win)
 	wvCookieWatchOnce.Do(func() { go wvCookieWatch() })
 	c.Resize()
-	c.Navigate(url)
+	// 시작 스크립트 등록은 비동기 → 끝난 뒤에 열어야 첫 화면에도 window.TDPC·광고 차단이 들어감 (12-26: 첫 화면이 TubeDeck 모드로 열리던 것)
+	win.addScripts([]string{wvBridgeJS, wvAdblockJS()}, func() { c.Navigate(url) })
 	wSetForeground.Call(hwnd)
 	c.Focus()
 	logf("PC 창: %s %s", kind, url)
@@ -539,20 +579,21 @@ func (w *wvWin) setup(ov bool) {
 		if ov {
 			s.PutAreDefaultContextMenusEnabled(false)
 			s.PutIsZoomControlEnabled(false)
-			if s2 := s.GetICoreWebView2Settings2(); s2 != nil {
-				major := strings.SplitN(wvVer, ".", 2)[0]
-				if _, err := strconv.Atoi(major); err != nil {
-					major = "131"
-				}
-				s2.PutUserAgent("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + major + ".0.0.0 Mobile Safari/537.36")
-			}
+			// 모바일 흉내(m.youtube.com)는 PC 크롬 엔진에서 재생 0.3초 뒤 유튜브가 스스로 멈춤 → 데스크톱 화면 그대로 (12-26)
 		}
 	}
 	if c3 := c.GetController().GetICoreWebView2Controller3(); c3 != nil {
-		c3.PutRasterizationScale(wvScale(w.topHwnd()))
+		want := wvScale(w.topHwnd())
+		err := c3.PutRasterizationScale(want)
+		got, _ := c3.GetRasterizationScale()
+		if w.kind != "ov" {
+			logf("PC 창: 화면 배율 %.2f (넣음 %.2f, %v)", got, want, err)
+		}
 	}
-	for _, f := range wvBlockFilters {
-		c.AddWebResourceRequestedFilter(f, edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+	if os.Getenv("TD_AB") != "off" {
+		for _, f := range wvBlockFilters {
+			c.AddWebResourceRequestedFilter(f, edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+		}
 	}
 	web, err := c.GetController().GetCoreWebView2()
 	if err != nil || web == nil {
@@ -567,6 +608,56 @@ func (w *wvWin) setup(ov bool) {
 	}
 	w.hNew = wv2.NewICoreWebView2NewWindowRequestedEventHandler(&wvNewH{w: w})
 	w.web.AddNewWindowRequested(w.hNew)
+}
+
+// 시작 스크립트를 등록하고, 모두 끝나면(늦어도 3초) then
+type wvScriptH struct {
+	wvCom
+	done func()
+}
+
+func (h *wvScriptH) AddScriptToExecuteOnDocumentCreatedCompleted(code uintptr, id string) uintptr {
+	defer wvRecover("시작 스크립트")
+	if int32(code) < 0 {
+		logf("PC 창: 시작 스크립트 등록 실패 %08x", uint32(code))
+	}
+	if d := h.done; d != nil {
+		h.done = nil
+		d()
+	}
+	return 0
+}
+
+func (w *wvWin) addScripts(list []string, then func()) {
+	left := len(list)
+	fired := false
+	fire := func() {
+		if fired || !w.ready() {
+			return
+		}
+		fired = true
+		w.scriptsReady = true
+		then()
+	}
+	for _, js := range list {
+		h := &wvScriptH{}
+		com := wv2.NewICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler(h)
+		w.keep = append(w.keep, h, com)
+		h.done = func() {
+			left--
+			if left <= 0 {
+				fire()
+			}
+		}
+		if err := w.web.AddScriptToExecuteOnDocumentCreated(js, com); err != nil {
+			logf("PC 창: 시작 스크립트 등록 오류 %v", err)
+			h.done()
+		}
+	}
+	go func() { // 답이 안 와도 3초 뒤엔 열기
+		time.Sleep(3 * time.Second)
+		wvCall(fire)
+	}()
 }
 
 func (w *wvWin) topHwnd() uintptr {
@@ -728,6 +819,7 @@ func (w *wvWin) applyFs() {
 	if want == w.isFs || w.kind == "ov" {
 		return
 	}
+	logf("PC 창: 전체 화면 %v (영상 요소 %v · F11 %v · 화면 꽉 채우기 %v)", want, w.fsElem, w.fsApp, w.fsFake)
 	h := w.hwnd
 	if want {
 		st, _, _ := wGetWindowLongPtr.Call(h, ^uintptr(15)) // GWL_STYLE (-16)
@@ -759,6 +851,8 @@ func (w *wvWin) applyFs() {
 }
 
 // ---- 광고 차단 ----
+
+const wvAppReferer = "https://com.octopusy.tubedeck/" // 안드로이드 앱 ID 와 같음
 
 var wvBlockFilters = []string{"*doubleclick.net*", "*googlesyndication.com*", "*googleadservices.com*", "*google.com/pagead*", "*youtube.com*", "*youtube-nocookie.com*", "*googlevideo.com*"}
 
@@ -799,6 +893,15 @@ func wvBlock(c *edge.Chromium, r *edge.ICoreWebView2WebResourceRequest, a *edge.
 	if err != nil || !(strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) {
 		return
 	}
+	// 공식 플레이어(embed): 유튜브는 '앱 속 화면'의 플레이어에 앱을 알리는 주소(https://앱 ID)를 Referer 로 요구함 —
+	// TubeDeck 화면 주소(http://127.0.0.1:37861)를 그대로 보내면 모든 영상이 '이 동영상은 볼 수 없습니다'(12-26 확인).
+	// 채널이 퍼가기를 막은 영상은 이래도 막힘 (그런 영상은 겹친 유튜브 화면으로)
+	if strings.Contains(u, "youtube.com/embed/") || strings.Contains(u, "youtube-nocookie.com/embed/") {
+		if h, err := r.GetHeaders(); err == nil && h != nil {
+			h.SetHeader("Referer", wvAppReferer)
+			wvRel(unsafe.Pointer(h))
+		}
+	}
 	for _, m := range wvBlockList() {
 		if m.MatchString(u) {
 			if env := c.Environment(); env != nil {
@@ -814,9 +917,13 @@ func wvBlock(c *edge.Chromium, r *edge.ICoreWebView2WebResourceRequest, a *edge.
 
 // 유튜브 화면(모든 프레임)에 넣는 시작 스크립트: 앱 안 기본 + 엔진이 받아 바꿔 둔 규칙
 func wvAdblockJS() string {
+	mode := os.Getenv("TD_AB") // 시험용: off(아무것도) · base(앱 안 기본만)
+	if mode == "off" {
+		return "0"
+	}
 	base, _ := webFS.ReadFile("web/adblock-base.js")
 	s := string(base)
-	if r := abLoad(); r != nil && r.Script != "" {
+	if r := abLoad(); r != nil && r.Script != "" && mode != "base" {
 		s += "\n;(function(){if(!/(^|\\.)youtube(-nocookie)?\\.com$/.test(location.hostname))return;\n" + r.Script + "\n})();"
 	}
 	return s
@@ -886,11 +993,14 @@ func (o *wvOverlay) open(id string, t int) {
 		return
 	}
 	o.id, o.ready, o.pending = id, false, nil
-	u := "https://m.youtube.com/watch?v=" + id
+	u := "https://www.youtube.com/watch?v=" + id
 	if t > 3 {
 		u += "&t=" + strconv.Itoa(t) + "s"
 	}
-	o.win.c.Navigate(u)
+	o.win.navURL = u
+	if o.win.scriptsReady {
+		o.win.c.Navigate(u)
+	}
 }
 
 func (o *wvOverlay) make() bool {
@@ -918,9 +1028,14 @@ func (o *wvOverlay) make() bool {
 	page, _ := webFS.ReadFile("web/ywpage.js")
 	// 유튜브 화면이 앱에 알리는 길: 아이폰과 같은 이름(webkit.messageHandlers.yw)으로
 	shim := `if(!window.webkit||!window.webkit.messageHandlers||!window.webkit.messageHandlers.yw){window.webkit={messageHandlers:{yw:{postMessage:function(o){try{window.chrome.webview.postMessage(JSON.stringify(o))}catch(e){}}}}};}`
-	c.Init("(function(){if(window.top!==window||!/(^|\\.)youtube\\.com$/.test(location.hostname))return;" + shim + "\n" + string(page) + "\n})();")
-	c.Init(wvAdblockJS())
 	o.win = w
+	// WebView2 의 시작 스크립트는 문서 뼈대(documentElement)가 생기기 전에 돌 수 있음 → 생기면 ywpage 실행 (12-26: 조작이 안 붙어 재생이 안 되던 것)
+	run := "var run=function(){\n" + string(page) + "\n};if(document.documentElement)run();else new MutationObserver(function(m,o){if(document.documentElement){o.disconnect();run();}}).observe(document,{childList:true});"
+	w.addScripts([]string{"(function(){if(window.top!==window||!/(^|\\.)youtube\\.com$/.test(location.hostname))return;" + shim + "\n" + run + "\n})();", wvAdblockJS()}, func() {
+		if w.navURL != "" {
+			w.c.Navigate(w.navURL)
+		}
+	})
 	return true
 }
 
@@ -966,6 +1081,9 @@ func (o *wvOverlay) place(a []any) {
 	off, full := int32((y-y0)*sc-0.5), int32(h*sc+0.5)
 	wSetWindowPos.Call(o.win.hwnd, 0 /* HWND_TOP */, uintptr(L), uintptr(T), uintptr(W), uintptr(H), swpNoActivate|swpShowWindow)
 	o.win.c.ResizeWithBounds(&edge.Rect{Left: 0, Top: off, Right: W, Bottom: off + full})
+	if !o.shown {
+		o.win.c.Show() // 숨긴 창으로 만들어서 WebView2 가 '안 보임'으로 알고 영상을 멈춰 둠 (12-26: 퍼가기 막힌 영상이 안 나오던 것) — 잠깐 가릴 때는 창만 숨김
+	}
 	o.shown = true
 }
 
@@ -1031,8 +1149,9 @@ func wvOpen(url, kind string) bool {
 	select {
 	case ok := <-done:
 		return ok
-	case <-time.After(25 * time.Second): // 아직 만드는 중
-		return true
+	case <-time.After(20 * time.Second): // 20초 안에 못 만들면: 이번엔 Edge 창으로 (다음 실행은 webview-starting 기록으로 Edge)
+		logf("PC 창: WebView2 창이 20초 안에 뜨지 않음 → Edge 앱 창")
+		return false
 	}
 }
 

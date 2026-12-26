@@ -1,7 +1,11 @@
-// 퍼가기 막힌 영상의 유튜브 화면(m.youtube.com) 위 조작 — 안드로이드 앱이 넣음 (아이폰은 YouTubeView.swift 의 pageJS 와 같음 — 고치면 같이)
+// 퍼가기 막힌 영상의 유튜브 화면(폰: m.youtube.com · PC 창: www.youtube.com) 위 조작 — 안드로이드 앱·PC 창이 넣음 (아이폰은 YouTubeView.swift 의 pageJS 와 같음 — 고치면 같이)
 // 앱에 알리는 길: webkit.messageHandlers.yw (안드로이드는 앱이 같은 이름으로 이어 줌)
 (function () {
   if (window.__yw) return;
+  // 유튜브 화면은 Trusted Types 를 요구해 innerHTML 에 글을 그대로 넣으면 막힘(크롬 계열: PC 창·안드로이드) → 이 조작 전용 정책으로 (12-26: 조작이 안 생겨 재생·상태 알림이 멈추던 것)
+  var TT = null;
+  try { if (window.trustedTypes && trustedTypes.createPolicy) TT = trustedTypes.createPolicy('tdyw', { createHTML: function (x) { return x; } }); } catch (e) { }
+  function H(x) { return TT ? TT.createHTML(x) : x; }
   // 유튜브 화면이 스스로 전체 화면을 켜지 못하게 (폰을 돌리면 자동으로 켬) — 전체보기는 TubeDeck 이 앱을 돌려서
   try {
     var noFs = function () { return Promise.resolve(); };
@@ -12,17 +16,27 @@
   } catch (e) { }
   var post = function (o) { try { webkit.messageHandlers.yw.postMessage(o); } catch (e) { } };
   var startId = (location.search.match(/[?&]v=([\w-]{11})/) || [])[1] || '';
+  // PC 창(데스크톱 www.youtube.com, 마우스): 유튜브 플레이어의 조작을 그대로 씀 — 브라우저와 같은 ⚙ 항목(안정적인 볼륨·음성 품질 개선·오디오 트랙·자막·취침 타이머·속도·화질)·챕터·볼륨 막대·오른쪽 클릭 메뉴·키
+  // (12-26 사용자: "일반 브라우저에서는 다양한 항목이 보이는데 여긴 왜 안 보이나" — 폰 터치용으로 만든 우리 조작을 PC 에도 씌워서 대부분 가려졌었음)
+  // 빼는 것: 영화관 모드·소형 플레이어(창 안에서 뜻 없음), 자동재생(다음 영상은 TubeDeck 이 고름), 끝 화면 추천(누르면 다른 영상으로 넘어감). ⛶ 는 TubeDeck 전체보기로.
+  var NATIVE = location.hostname === 'www.youtube.com';
   // ---- 영상만 꽉 차게, 유튜브 화면의 조작·안내(소리 켜기 등)는 모두 숨김 ----
   var css = 'html,body{background:#000!important;overflow:hidden!important}'
     + '#player-container-id,.player-container,ytm-player,#player{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-height:none!important;min-height:0!important;margin:0!important;padding:0!important;transform:none!important;z-index:2147483646!important;background:#000!important}'
     + '#movie_player,.html5-video-player,.html5-video-container{width:100%!important;height:100%!important}'
+    // PC 창은 데스크톱 www.youtube.com (12-26: 모바일 화면은 PC 크롬 엔진에서 0.3초 뒤 스스로 멈춤) — 플레이어만 꽉, 나머지 숨김
+    + 'ytd-app #movie_player{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;z-index:2147483646!important;background:#000!important}'
+    + '#masthead-container,ytd-masthead,tp-yt-app-drawer,ytd-mini-guide-renderer,#secondary,#below,ytd-watch-metadata,#comments,tp-yt-iron-overlay-backdrop,ytd-consent-bump-v2-lightbox,.ytp-paid-content-overlay,.ytp-ce-element,.ytp-cards-teaser,.ytp-iv-player-content,.ytp-show-cards-title{display:none!important}'
+    + (NATIVE ? '.ytp-size-button,.ytp-miniplayer-button,.ytp-remote-button,.ytp-autonav-toggle-button-container,.ytp-autonav-toggle,.ytp-endscreen-content,.ytp-autonav-endscreen,.ytp-autonav-endscreen-countdown-overlay,.ytp-upnext,.ytp-pause-overlay,.ytp-ce-element,ytd-popup-container ytd-unified-share-panel-renderer{display:none!important}'
+      : 'ytd-popup-container,.ytp-title,.ytp-chrome-controls,.ytp-tooltip,.ytp-bezel,.ytp-spinner-message{display:none!important}')
     + '#movie_player video,.html5-main-video{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain!important}'
-    + 'ytm-mobile-topbar-renderer,.mobile-topbar-header,ytm-pivot-bar-renderer,ytm-single-column-watch-next-results-renderer,.watch-below-the-player,ytm-engagement-panel-section-list-renderer,ytm-upsell-dialog-renderer,.upsell-dialog-lightbox,ytm-consent-bump-v2-renderer{display:none!important}'
-    + '.player-controls-container,.player-controls-content,.player-controls-background,.player-controls-top,.player-controls-middle,.player-controls-bottom,ytm-custom-control,.ytm-autonav-bar,.ytp-chrome-bottom,.ytp-chrome-top,.ytp-gradient-bottom,.ytp-gradient-top,.ytp-large-play-button,.ytp-pause-overlay,.ytp-ce-element,.ytp-endscreen-content,.ytp-cued-thumbnail-overlay,.ytp-autonav-endscreen,.ytp-autonav-endscreen-countdown-overlay,.ytm-autonav-endscreen,ytm-autonav-endscreen-renderer,.ytp-upnext,.ytmClippableProgressBar,.ytProgressBarLineHost,.fullscreen-icon,.ytp-fullscreen-button,[class*="unmute"],[class*="Unmute"],[class*="muted-autoplay"],[class*="MutedAutoplay"]{display:none!important}';
+    + (NATIVE ? '' : 'ytm-mobile-topbar-renderer,.mobile-topbar-header,ytm-pivot-bar-renderer,ytm-single-column-watch-next-results-renderer,.watch-below-the-player,ytm-engagement-panel-section-list-renderer,ytm-upsell-dialog-renderer,.upsell-dialog-lightbox,ytm-consent-bump-v2-renderer{display:none!important}'
+    + '.player-controls-container,.player-controls-content,.player-controls-background,.player-controls-top,.player-controls-middle,.player-controls-bottom,ytm-custom-control,.ytm-autonav-bar,.ytp-chrome-bottom,.ytp-chrome-top,.ytp-gradient-bottom,.ytp-gradient-top,.ytp-large-play-button,.ytp-pause-overlay,.ytp-ce-element,.ytp-endscreen-content,.ytp-cued-thumbnail-overlay,.ytp-autonav-endscreen,.ytp-autonav-endscreen-countdown-overlay,.ytm-autonav-endscreen,ytm-autonav-endscreen-renderer,.ytp-upnext,.ytmClippableProgressBar,.ytProgressBarLineHost,.fullscreen-icon,.ytp-fullscreen-button,[class*="unmute"],[class*="Unmute"],[class*="muted-autoplay"],[class*="MutedAutoplay"]{display:none!important}');
   function addCss() {
     if (document.getElementById('__ywcss')) return;
+    var r = document.head || document.documentElement; if (!r) return; // 시작 스크립트 때는 아직 없을 수 있음 → 0.25초마다 다시 (아래 setInterval)
     var st = document.createElement('style'); st.id = '__ywcss'; st.textContent = css;
-    (document.head || document.documentElement).appendChild(st);
+    r.appendChild(st);
   }
   addCss();
   document.addEventListener('DOMContentLoaded', addCss);
@@ -101,19 +115,25 @@
     f.classList.add('on'); clearTimeout(fbT); fbT = setTimeout(function () { f.classList.remove('on'); }, 700);
   }
   function mkUi() {
+    if (NATIVE) return;
     if (ui) { if (!ui.isConnected) document.documentElement.appendChild(ui); return; }
     if (!document.documentElement) return;
     var st = document.createElement('style'); st.textContent = ucss; document.documentElement.appendChild(st);
     ui = document.createElement('div'); ui.id = '__ywui';
-    ui.innerHTML = '<div class="k"><div class="top"><button data-a="x">' + I.x + '</button></div>'
+    ui.innerHTML = H('<div class="k"><div class="top"><button data-a="x">' + I.x + '</button></div>'
       + '<div class="mid"><button data-a="b10">' + I.back + '</button><button data-a="pp" class="pp">' + I.play + '</button><button data-a="f10">' + I.fwd + '</button></div>'
       + '<div class="rail" data-a="rail"><i><b></b><u></u></i></div>'
       + '<div class="bot"><button data-a="snd" class="snd">' + I.snd + '</button><span class="tm">0:00 / 0:00</span><span class="sp"></span><button data-a="gear">' + I.gear + '</button></div>'
-      + '<div class="menu"></div></div><div class="fb"></div>';
+      + '<div class="menu"></div></div><div class="fb"></div>');
     document.documentElement.appendChild(ui);
     show(true);
   }
   var QN = { highres: '4K+', hd2160: '2160p', hd1440: '1440p', hd1080: '1080p', hd720: '720p', large: '480p', medium: '360p', small: '240p', tiny: '144p', auto: '자동' };
+  // 오디오 트랙 (여러 언어 더빙 영상): 유튜브 플레이어 기능
+  function audTracks() { var p = mp(); try { return (p && p.getAvailableAudioTracks && p.getAvailableAudioTracks()) || []; } catch (e) { return []; } }
+  function audName(t) { try { return (t.getLanguageInfo && t.getLanguageInfo().name) || String(t.id || ''); } catch (e) { return ''; } }
+  function audCur(A) { var p = mp(), c = null; try { c = p.getAudioTrack(); } catch (e) { } if (!c) return -1; for (var i = 0; i < A.length; i++) if (A[i].id === c.id) return i; return -1; }
+  function esc(x) { return String(x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function openMenu(page) {
     var p = mp(), h = '';
     if (page === 'speed') {
@@ -125,21 +145,27 @@
       h += '<div class="h">화질</div>';
       if (!L.length) h += '<div>이 영상은 화질을 고를 수 없어요</div>';
       L.forEach(function (x) { h += '<div data-q="' + x + '" class="' + (x === c ? 'sel' : '') + '">' + (QN[x] || x) + '</div>'; });
+    } else if (page === 'aud') {
+      var A = audTracks(), ci = audCur(A);
+      h += '<div class="h">오디오 트랙</div>';
+      A.forEach(function (t, i) { h += '<div data-au="' + i + '" class="' + (i === ci ? 'sel' : '') + '">' + esc(audName(t)) + '</div>'; });
     } else {
       var c2 = ''; try { c2 = p.getPlaybackQuality(); } catch (e) { }
       h += '<div data-p="speed">재생 속도<span>' + (getRate() !== 1 ? getRate() + 'x' : '보통') + '</span></div>';
       h += '<div data-p="q">화질<span>' + (QN[c2] || c2 || '자동') + '</span></div>';
       h += '<div data-c="1">자막<span>켜기/끄기</span></div>';
+      var A2 = audTracks(); if (A2.length > 1) h += '<div data-p="aud">오디오 트랙<span>' + esc(audName(A2[audCur(A2)]) || '') + '</span></div>';
     }
-    var m = q('.menu'); m.innerHTML = h; m.classList.add('on'); show(true);
+    var m = q('.menu'); m.innerHTML = H(h); m.classList.add('on'); show(true);
   }
   function menuPick(d) {
     var p = mp();
     if (d.dataset.p) return openMenu(d.dataset.p);
     if (d.dataset.r) setRate(+d.dataset.r);
     if (d.dataset.q && p) { try { p.setPlaybackQualityRange(d.dataset.q, d.dataset.q); } catch (x) { } try { p.setPlaybackQuality(d.dataset.q); } catch (x) { } }
+    if (d.dataset.au && p) { var A = audTracks(), t = A[+d.dataset.au]; if (t) try { p.setAudioTrack(t); } catch (x) { } }
     if (d.dataset.c && p) { try { if (p.toggleSubtitles) p.toggleSubtitles(); else p.loadModule('captions'); } catch (x) { } }
-    if (d.dataset.r || d.dataset.q || d.dataset.c) { q('.menu').classList.remove('on'); show(); }
+    if (d.dataset.r || d.dataset.q || d.dataset.c || d.dataset.au) { q('.menu').classList.remove('on'); show(); }
   }
   function act(a) {
     if (a === 'pp') { if (paused()) { if (ended() || endSent) doSeek(0); endSent = false; doPlay(); } else doPause(); } // 끝난 뒤 재생 = 같은 영상 처음부터
@@ -224,9 +250,30 @@
     mClickT = setTimeout(function () { mLast = null; if (paused()) { if (ended() || endSent) { doSeek(0); endSent = false; } doPlay(); } else doPause(); paint(); show(); }, 300);
   }, { capture: true });
   window.addEventListener('wheel', function (e) { if (mine(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
+  // PC 창: 마우스가 화면 밖으로 나가면 바로 숨김(재생 중·메뉴 없을 때, TubeDeck 모드와 같게), 화면 밖을 누르면(이 화면이 초점을 잃음) 메뉴 닫기 (12-26 사용자)
+  document.addEventListener('mouseleave', function () {
+    if (!ui || mDrag || drag != null) return;
+    if (!paused() && !menuOpen()) { clearTimeout(hideT); ui.classList.remove('on'); }
+  });
+  window.addEventListener('blur', function () {
+    if (!ui) return;
+    var m = menuOpen(); if (m) m.classList.remove('on');
+    if (!paused()) { clearTimeout(hideT); hideT = setTimeout(function () { if (!drag && !menuOpen() && !paused()) ui.classList.remove('on'); }, 600); }
+  });
   // 키보드 (PC): 스페이스·K 재생/멈춤 · ←/→ 10초 · M 소리 · F 전체보기 · Esc 끝내기
+  // PC 유튜브 조작: ⛶ 단추·영상 두 번 클릭은 TubeDeck 전체보기로 (유튜브 자체 전체 화면은 이 창에서 막혀 있음)
+  if (NATIVE) {
+    var natFs = function (e) { e.preventDefault(); e.stopImmediatePropagation(); post({ cmd: 'fs' }); };
+    window.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('.ytp-fullscreen-button')) natFs(e); }, { capture: true });
+    window.addEventListener('dblclick', function (e) { if (e.target.closest && e.target.closest('#movie_player') && !e.target.closest('.ytp-chrome-bottom,.ytp-chrome-top,.ytp-popup,.ytp-contextmenu')) natFs(e); }, { capture: true });
+  }
   window.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (NATIVE) { // 나머지 키(스페이스·K·J·L·←/→ 5초·↑/↓ 소리·M·C·<·>·숫자)는 유튜브가 그대로
+      var tg = e.target && e.target.tagName; if (tg === 'INPUT' || tg === 'TEXTAREA') return;
+      if (e.key === 'f' || e.key === 'F') post({ cmd: 'fs' }); else if (e.key === 'Escape') post({ cmd: 'x' }); else return;
+      e.preventDefault(); e.stopImmediatePropagation(); return;
+    }
     var k = e.key, m = { ' ': 'pp', k: 'pp', K: 'pp', ArrowLeft: 'b10', ArrowRight: 'f10', m: 'snd', M: 'snd' };
     if (k === 'f' || k === 'F') post({ cmd: 'fs' });
     else if (k === 'Escape') post({ cmd: 'x' });
@@ -243,8 +290,8 @@
     var d = dur(), f = drag != null ? drag : (d ? cur() / d : 0);
     q('.rail b').style.width = (f * 100) + '%'; q('.rail u').style.left = (f * 100) + '%';
     q('.tm').textContent = fmt(d * f) + ' / ' + fmt(d);
-    q('.pp').innerHTML = paused() ? I.play : I.pause;
-    q('.snd').innerHTML = muted() ? I.mute : I.snd;
+    q('.pp').innerHTML = H(paused() ? I.play : I.pause);
+    q('.snd').innerHTML = H(muted() ? I.mute : I.snd);
   }
   var last = '', sized = 0, endSent = false, lastKick = 0;
   setInterval(function () {
@@ -257,7 +304,7 @@
     if (startId && nowId !== startId) {
       wantPlayUntil = 0;
       try { history.replaceState(history.state, '', '/watch?v=' + startId); } catch (e) { }
-      var cv = fn('cueVideoById'); if (cv) cv.cueVideoById(startId, 0); else { location.replace('https://m.youtube.com/watch?v=' + startId); return; }
+      var cv = fn('cueVideoById'); if (cv) cv.cueVideoById(startId, 0); else { location.replace(location.origin + '/watch?v=' + startId); return; }
       if (!endSent) { endSent = true; post({ ok: true, e: true, p: true, t: dur(), d: dur() }); }
       return;
     }
