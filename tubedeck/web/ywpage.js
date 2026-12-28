@@ -36,7 +36,8 @@
   // PC 창(데스크톱 www.youtube.com, 마우스): 유튜브 플레이어의 조작을 그대로 씀 — 브라우저와 같은 ⚙ 항목(안정적인 볼륨·음성 품질 개선·오디오 트랙·자막·취침 타이머·속도·화질)·챕터·볼륨 막대·오른쪽 클릭 메뉴·키
   // (12-26 사용자: "일반 브라우저에서는 다양한 항목이 보이는데 여긴 왜 안 보이나" — 폰 터치용으로 만든 우리 조작을 PC 에도 씌워서 대부분 가려졌었음)
   // 빼는 것: 영화관 모드·소형 플레이어(창 안에서 뜻 없음), 자동재생(다음 영상은 TubeDeck 이 고름), 끝 화면 추천(누르면 다른 영상으로 넘어감). ⛶ 는 TubeDeck 전체보기로.
-  var NATIVE = location.hostname === 'www.youtube.com';
+  // 안드로이드 Firefox 엔진 판도 데스크톱 www.youtube.com 화면이지만 터치라 우리 조작(__ywTouch, 확장의 gate.js 가 켬)
+  var NATIVE = location.hostname === 'www.youtube.com' && !window.__ywTouch;
   // ---- 영상만 꽉 차게, 유튜브 화면의 조작·안내(소리 켜기 등)는 모두 숨김 ----
   var css = 'html,body{background:#000!important;overflow:hidden!important}'
     + '#player-container-id,.player-container,ytm-player,#player{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-height:none!important;min-height:0!important;margin:0!important;padding:0!important;transform:none!important;z-index:2147483646!important;background:#000!important}'
@@ -203,7 +204,8 @@
   window.addEventListener('touchstart', function (e) {
     if (!mine(e)) return; stop(e);
     var t = e.touches[0], el = e.target.closest('[data-a], .menu div');
-    touch = { x: t.clientX, y: t.clientY, at: Date.now(), el: el, moved: false };
+    var mn = e.target.closest('.menu'); // 메뉴 안: 손가락으로 위아래 밀어 넘김 (12-28 사용자: 항목이 많으면 스크롤이 안 되고 잘림)
+    touch = { x: t.clientX, y: t.clientY, at: Date.now(), el: el, moved: false, menu: mn, st: mn ? mn.scrollTop : 0 };
     if (el && el.dataset && el.dataset.a === 'rail' && ui.classList.contains('on')) { drag = railAt(t.clientX); paint(); show(true); return; }
     clearTimeout(touch.hold);
     if (!el || !ui.classList.contains('on')) touch.hold = setTimeout(function () { // 길게 누르면 2배속 (놓으면 원래대로)
@@ -215,6 +217,7 @@
     if (!mine(e) || !touch) return; stop(e);
     var t = e.touches[0];
     if (Math.abs(t.clientX - touch.x) > 10 || Math.abs(t.clientY - touch.y) > 10) touch.moved = true;
+    if (touch.menu) { touch.menu.scrollTop = touch.st - (t.clientY - touch.y); return; }
     if (drag != null) { drag = railAt(t.clientX); paint(); }
   }, { capture: true, passive: false });
   window.addEventListener('touchend', function (e) {
@@ -266,7 +269,7 @@
     mLast = { at: now, x: e.clientX, y: e.clientY };
     mClickT = setTimeout(function () { mLast = null; if (paused()) { if (ended() || endSent) { doSeek(0); endSent = false; } doPlay(); } else doPause(); paint(); show(); }, 300);
   }, { capture: true });
-  window.addEventListener('wheel', function (e) { if (mine(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
+  window.addEventListener('wheel', function (e) { if (mine(e)) { var mn = e.target.closest && e.target.closest('.menu'); if (mn) mn.scrollTop += e.deltaY; e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
   // PC 창: 마우스가 화면 밖으로 나가면 바로 숨김(재생 중·메뉴 없을 때, TubeDeck 모드와 같게), 화면 밖을 누르면(이 화면이 초점을 잃음) 메뉴 닫기 (12-26 사용자)
   document.addEventListener('mouseleave', function () {
     if (!ui || mDrag || drag != null) return;
